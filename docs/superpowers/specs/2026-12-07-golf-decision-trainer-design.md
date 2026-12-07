@@ -21,7 +21,7 @@ It starts for personal use, with an eye toward becoming a product for any golfer
 
 ## Non-goals (MVP)
 
-- Real courses or GPS/satellite imagery (later).
+- Real courses or GPS/satellite imagery (later). Likely path: OpenStreetMap golf data (`golf=fairway|green|bunker|tee|rough|water_hazard|lateral_water_hazard`, `natural=wood`, `leisure=golf_course` boundary), which maps directly onto this app's surface-tagged polygons; ODbL licence, so it requires attribution and share-alike on derived data. Optional elevation from USGS 3DEP lidar and imagery from USDA NAIP (US, public domain). Golf Tactics uses this same mix.
 - **Pressure / "pulse" meter.** A planned phase 2: it changes the probabilities, so it gets tuned only after the base model feels right. The engine should leave a hook for it (see below).
 - Accounts, backend, multiplayer, leaderboards, payments.
 - Swing mechanics, a 3D view, or physics-accurate ball flight.
