@@ -1,0 +1,30 @@
+export type Vec2 = { x: number; y: number }
+
+export type Surface =
+  | 'tee' | 'fairway' | 'rough' | 'deep_rough' | 'bunker'
+  | 'green' | 'water' | 'ob' | 'trees'
+
+export type Area = { surface: Surface; points: Vec2[] }
+
+export type Hole = {
+  number: number
+  par: 3 | 4 | 5
+  tee: Vec2
+  pin: Vec2
+  areas: Area[]
+  bounds: { min: Vec2; max: Vec2 }
+}
+
+export type Course = { name: string; holes: Hole[] }
+
+export type ClubId =
+  | 'D' | '3W' | '5W' | '4i' | '5i' | '6i' | '7i' | '8i' | '9i'
+  | 'PW' | 'GW' | 'SW' | 'LW' | 'P'
+
+export type Swing = 'full' | '3/4' | '1/2' | 'punch' | 'chip' | 'pitch' | 'lob'
+
+export type ShotInput = { club: ClubId; swing: Swing; aim: Vec2 }
+
+export type BallState = { pos: Vec2; surface: Surface }
+
+export type Mode = 'real' | 'learning'
