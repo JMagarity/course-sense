@@ -43,7 +43,7 @@ re-fetched while building; check them before relying on any single number.
   (about 96% at 3 ft, 77% at 5 ft, 50% at 8 ft, 40% at 10 ft, 23% at 15 ft, 15% at 20 ft, 7% at 30 ft);
   points between are linear and ends extrapolated.
 - puttMakeScale models a handicap player as making putts at tour rates from a proportionally longer
-  distance: P(make at d ft) = TOUR(d * makeScale). Scale 1.25 at scratch up to 3.0 at 36. Broadie's
+  distance: P(make at d ft) = TOUR(d * makeScale). Scale 1.05 at scratch up to 3.0 at 36. Broadie's
   amateur comparisons (for example about 20% at 10 ft for a 20 handicap versus 40% for tour) support the
   middle of that range; the ends are extrapolated.
 - threePuttPct: chance of a 3-putt or worse from 30 ft (4% scratch to 28% at 36), scaled from Broadie's
@@ -63,8 +63,8 @@ All values below are from recollection of the published figures, not re-fetched;
   lie tables (rough about +0.2 at 150 yd; greenside sand about 2.4-2.5 at 10-20 yd). Deep rough and trees
   (a recovery shot) are invented extensions, and trees is slightly worse than deep rough.
 - Handicap increment: g(h) = h/18 times K(distance), with K(150 yd) = 0.7 so an 18 handicap costs about
-  0.7 more than scratch from 150 yd, K(400 yd) = 1.1. Scaled up for bad lies (rough x1.1, deep rough and
-  bunker x1.25, trees x1.3). This follows the shape of Broadie's skill-level tables (the gap grows with
+  0.7 more than scratch from 150 yd, K(400 yd) = 1.1. Scaled up for bad lies (rough x1.1, deep rough x1.25 and
+  bunker x1.8, trees x1.3). This follows the shape of Broadie's skill-level tables (the gap grows with
   distance) but the numbers are the author's. Tune in Task 9.
 - 'water' and 'ob' throw: no ball rests there (drop / replay first), so a lookup is a caller bug.
 - 'green': expectedPutts(yards x 3, handicap).

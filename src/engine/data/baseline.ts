@@ -27,14 +27,14 @@ const DEEP_EXTRA: Pts = [[5, 0.40], [30, 0.50], [100, 0.55], [150, 0.60], [200, 
 // Trees = recovery shot, slightly worse than deep rough.
 const TREES_EXTRA: Pts = [[5, 0.50], [30, 0.55], [100, 0.65], [150, 0.70], [200, 0.80], [300, 0.90], [600, 1.00]]
 const BUNKER: Pts = [
-  [5, 2.40], [10, 2.45], [20, 2.55], [30, 2.65], [50, 2.85], [100, 3.10], [150, 3.35],
+  [5, 2.40], [10, 2.45], [20, 2.56], [30, 2.67], [50, 2.85], [100, 3.10], [150, 3.35],
   [200, 3.60], [300, 4.10], [600, 5.20],
 ]
 
 // Handicap penalty: g(h) * K(distance) * surface factor, g(h) = h / 18 (so K is the 18-hcp cost).
 const HCP_K: Pts = [[5, 0.12], [20, 0.35], [50, 0.50], [100, 0.60], [150, 0.70], [200, 0.85], [300, 1.0], [400, 1.1], [600, 1.3]]
 const SURFACE_HCP_FACTOR: Partial<Record<Surface, number>> = {
-  tee: 1, fairway: 1, rough: 1.1, deep_rough: 1.25, bunker: 1.25, trees: 1.3,
+  tee: 1, fairway: 1, rough: 1.1, deep_rough: 1.25, bunker: 1.8, trees: 1.3,
 }
 
 /**

@@ -52,4 +52,18 @@ describe('seedE', () => {
     expect(() => seedE('water', 100, 0)).toThrow()
     expect(() => seedE('ob', 100, 0)).toThrow()
   })
+  it('lie ordering holds across handicaps and distances', () => {
+    for (const h of [0, 5, 18, 36]) {
+      for (let y = 5; y <= 300; y += 5) {
+        const f = seedE('fairway', y, h), r = seedE('rough', y, h)
+        const d = seedE('deep_rough', y, h), t = seedE('trees', y, h), b = seedE('bunker', y, h)
+        const m = `${y}yd h${h}`
+        expect(f, m).toBeLessThanOrEqual(r)
+        expect(r, m).toBeLessThanOrEqual(d)
+        expect(d, m).toBeLessThanOrEqual(t)
+        if (h >= 5) expect(b, m).toBeGreaterThanOrEqual(r)
+        else expect(b, m).toBeGreaterThanOrEqual(r - 0.06)
+      }
+    }
+  })
 })
