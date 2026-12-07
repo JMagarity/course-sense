@@ -61,6 +61,8 @@ describe('seedE', () => {
         expect(f, m).toBeLessThanOrEqual(r)
         expect(r, m).toBeLessThanOrEqual(d)
         expect(d, m).toBeLessThanOrEqual(t)
+        expect(b, m).toBeLessThanOrEqual(t)
+        if (y > 50) expect(b, m).toBeLessThanOrEqual(d)
         if (h >= 5) expect(b, m).toBeGreaterThanOrEqual(r)
         else expect(b, m).toBeGreaterThanOrEqual(r - 0.06)
       }

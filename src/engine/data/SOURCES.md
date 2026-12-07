@@ -63,8 +63,8 @@ All values below are from recollection of the published figures, not re-fetched;
   lie tables (rough about +0.2 at 150 yd; greenside sand about 2.4-2.5 at 10-20 yd). Deep rough and trees
   (a recovery shot) are invented extensions, and trees is slightly worse than deep rough.
 - Handicap increment: g(h) = h/18 times K(distance), with K(150 yd) = 0.7 so an 18 handicap costs about
-  0.7 more than scratch from 150 yd, K(400 yd) = 1.1. Scaled up for bad lies (rough x1.1, deep rough x1.25 and
-  bunker x1.8, trees x1.3). This follows the shape of Broadie's skill-level tables (the gap grows with
+  0.7 more than scratch from 150 yd, K(400 yd) = 1.1. Scaled up for bad lies (rough x1.1, deep rough x1.25,
+  trees x1.3; bunker uses a distance-dependent factor 1.6 inside 40 yd easing to 1.3 at 100 yd and 1.25 at 300 yd, so greenside sand is >= rough for handicap 5+ and may exceed deep rough only inside 50 yd, never trees). This follows the shape of Broadie's skill-level tables (the gap grows with
   distance) but the numbers are the author's. Tune in Task 9.
 - 'water' and 'ob' throw: no ball rests there (drop / replay first), so a lookup is a caller bug.
 - 'green': expectedPutts(yards x 3, handicap).
