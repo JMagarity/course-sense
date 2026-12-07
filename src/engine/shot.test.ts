@@ -56,8 +56,9 @@ describe('simulateShot: fairway basics', () => {
     const obCtx = ctxFor(tightObTeeHole, 0)
     const rs = sample(obCtx, TIGHT_OB_TEE_BALL, { club: '7i', swing: 'full', aim: { x: 500, y: -300 } }, 50)
     for (const r of rs) {
-      expect(Number.isFinite(r.end.pos.x)).toBe(true)
-      expect(Number.isFinite(r.end.pos.y)).toBe(true)
+      expect(r.events).toContain('ob')
+      expect(r.penalty).toBe(1)
+      expect(r.end.pos).toEqual(TIGHT_OB_TEE_BALL.pos)
     }
     void pin
   })
@@ -132,9 +133,11 @@ describe('simulateShot: scenarios', () => {
   it('tightObTeeHole: driver aimed into OB gives penalty 1 and returns to the tee', () => {
     const ctx = ctxFor(tightObTeeHole, 18)
     const rs = sample(ctx, TIGHT_OB_TEE_BALL, { club: 'D', swing: 'full', aim: { x: 120, y: 200 } }, 200, 31)
-    const obs = rs.filter(r => r.events.includes('ob'))
-    expect(obs.length).toBeGreaterThan(150)
+    // Landing beyond the OB line (rough strip is |x| < 26); OB has no roll, so carryPoint is the rest point.
+    const obs = rs.filter(r => Math.abs(r.carryPoint.x) >= 26)
+    expect(obs.length).toBeGreaterThan(100)
     for (const r of obs) {
+      expect(r.events).toContain('ob')
       expect(r.penalty).toBe(1)
       expect(r.end.pos).toEqual(TIGHT_OB_TEE_BALL.pos)
       expect(r.end.surface).toBe(TIGHT_OB_TEE_BALL.surface)

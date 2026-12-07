@@ -54,9 +54,9 @@ export const tightObTeeHole: Hole = {
   par: 4,
   tee: { x: 0, y: 0 },
   pin: { x: 0, y: 380 },
-  bounds: { min: { x: -120, y: -30 }, max: { x: 120, y: 420 } },
+  bounds: { min: { x: -500, y: -200 }, max: { x: 500, y: 800 } },
   areas: [
-    area('ob', rect(-120, -30, 120, 420)),
+    area('ob', rect(-500, -200, 500, 800)),
     area('rough', rect(-26, -10, 26, 410)),
     area('fairway', rect(-14, 20, 14, 360)),
     area('tee', rect(-5, -5, 5, 5)),
