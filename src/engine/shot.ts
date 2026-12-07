@@ -1,0 +1,239 @@
+import type { BallState, ClubId, Hole, ShotInput, Surface, Swing, Vec2 } from './types'
+import type { BagModel, ClubSpec } from './player'
+import type { Rng } from './rng'
+import { bearing, dist, firstCrossing, lineBlocked, project, surfaceAt } from './geometry'
+import { samplePutts } from './putting'
+
+export type SimContext = { hole: Hole; bag: BagModel; pressure: number }
+export type ShotEvent = 'mishit' | 'trees' | 'water' | 'ob' | 'holed_out_putts'
+export type ShotResult = {
+  end: BallState
+  penalty: number
+  carryPoint: Vec2
+  path: Vec2[]
+  events: ShotEvent[]
+  putts?: number
+}
+
+const DEG = Math.PI / 180
+
+/** Fraction of full carry (and of full roll) for each full/partial swing. */
+const SWING_FRACTION: Partial<Record<Swing, number>> = { full: 1, '3/4': 0.85, '1/2': 0.65 }
+
+/** Short-game ranges in yards: the distance to the aim spot is clamped to these. */
+const SHORT_RANGE: Partial<Record<Swing, [number, number]>> = {
+  chip: [5, 30], pitch: [15, 50], lob: [10, 40],
+}
+/** Fraction of the carry that a short-game shot rolls on a firm surface (my call). */
+const SHORT_ROLL_FRACTION: Record<string, number> = { chip: 0.25, pitch: 0.1, lob: 0 }
+/** Base chunk/skull chance of a short-game shot (my call), before lie, pressure and learning mode. */
+const SHORT_MISHIT_BASE = 0.03
+
+const PUNCH_CARRY_FRACTION = 0.45 // of the club's full carry
+const PUNCH_CARRY_RANGE: [number, number] = [30, 85]
+const PUNCH_MAX_ROLL = 15 // so carry + roll never exceeds 100 yd
+const PUNCH_MIN_TOTAL = 30
+const PUNCH_MAX_TOTAL = 100
+
+const LONG_CLUBS: ClubId[] = ['D', '3W', '5W', '4i', '5i']
+const WEDGES: ClubId[] = ['PW', 'GW', 'SW', 'LW']
+const SHORT_GAME_RADIUS = 50
+
+type Lie = { dist: number; distSd: number; latSd: number; mishit: number }
+
+function lieFor(surface: Surface, club: ClubId): Lie {
+  switch (surface) {
+    case 'rough':
+      return { dist: 0.95, distSd: 1.3, latSd: 1.2, mishit: 1 }
+    case 'deep_rough':
+    case 'trees':
+      return LONG_CLUBS.includes(club)
+        ? { dist: 0.55, distSd: 2, latSd: 1.6, mishit: 4 }
+        : { dist: 0.75, distSd: 2, latSd: 1.6, mishit: 2.5 }
+    case 'bunker':
+      return { dist: 0.85, distSd: 1.5, latSd: 1, mishit: 1 }
+    default:
+      return { dist: 1, distSd: 1, latSd: 1, mishit: 1 }
+  }
+}
+
+/** Share of the club's roll that happens on the landing surface (full swings). */
+function rollFactor(surface: Surface): number {
+  if (surface === 'fairway' || surface === 'tee') return 1
+  if (surface === 'rough') return 0.3
+  return 0 // deep_rough, bunker, green, trees, water, ob
+}
+
+/** Short-game roll surface factor: also rolls on the green. */
+function shortRollFactor(surface: Surface): number {
+  return surface === 'green' ? 1 : rollFactor(surface)
+}
+
+const TREE_HIT_MULT = { low: 0.4, mid: 0.8, high: 0.6 } as const
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+
+function findClub(bag: BagModel, id: ClubId): ClubSpec | undefined {
+  return bag.clubs.find(c => c.id === id)
+}
+
+export function allowedSwings(ctx: SimContext, from: BallState, club: ClubId): Swing[] {
+  if (club === 'P') return []
+  if (from.surface === 'bunker' && (club === 'D' || club === '3W')) return []
+  const swings: Swing[] = ['full', '3/4', '1/2']
+  if (
+    from.surface === 'deep_rough' ||
+    from.surface === 'trees' ||
+    lineBlocked(ctx.hole, from.pos, ctx.hole.pin)
+  ) {
+    swings.push('punch')
+  }
+  if (WEDGES.includes(club) && dist(from.pos, ctx.hole.pin) < SHORT_GAME_RADIUS) {
+    swings.push('chip', 'pitch', 'lob')
+  }
+  return swings
+}
+
+/**
+ * Simulates one shot. Random draws happen in this fixed order:
+ *   1. mishit roll (rng.next, skipped for punch)
+ *   2. carry noise (rng.normal)
+ *   3. direction noise (rng.normal)
+ *   4. tree-hit roll (rng.next) and, on a hit, drop distance (rng.next)
+ *   5. putts (samplePutts), if the ball finishes on the green
+ * Full-swing, partial and punch shots always travel the club's distance along
+ * the aim line; the aim's distance is never used (Review Focus 2). Short-game
+ * shots (chip/pitch/lob) travel the clamped distance to the aim.
+ */
+export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, rng: Rng): ShotResult {
+  const { hole, bag, pressure } = ctx
+  const club = findClub(bag, shot.club)
+  if (!club || shot.club === 'P') throw new Error(`simulateShot: club ${shot.club} is not available for a shot`)
+
+  const events: ShotEvent[] = []
+  const lie = lieFor(from.surface, shot.club)
+  const aimBearing = bearing(from.pos, shot.aim)
+  const isShortGame = shot.swing in SHORT_RANGE
+  const isPunch = shot.swing === 'punch'
+  const launch = isPunch ? 'low' : club.launch
+
+  let carryTarget: number
+  let distSdYds: number // SD of carry in yards
+  let latSdRad: number // SD of direction in radians
+  let mishitProb: number
+  let rollYds: number // roll on a firm surface, before the landing-surface factor and mishit
+  let surfaceRoll = rollFactor
+  let mishitLatMult = 2.5
+
+  if (isShortGame) {
+    const [lo, hi] = SHORT_RANGE[shot.swing]!
+    carryTarget = clamp(dist(from.pos, shot.aim), lo, hi)
+    // Dispersion is a % of shot length, in yards, for both distance and line.
+    const sdYds = (bag.shortGameSdPct / 100) * carryTarget * pressure
+    distSdYds = sdYds * lie.distSd
+    latSdRad = Math.atan2(sdYds * lie.latSd, carryTarget)
+    const modeMult = bag.mode === 'learning' ? 0.75 : 1
+    mishitProb = SHORT_MISHIT_BASE * modeMult * lie.mishit * pressure
+    rollYds = carryTarget * SHORT_ROLL_FRACTION[shot.swing]
+    surfaceRoll = shortRollFactor
+    mishitLatMult = 1
+  } else if (isPunch) {
+    carryTarget = clamp(club.carry * PUNCH_CARRY_FRACTION * lie.dist, ...PUNCH_CARRY_RANGE)
+    distSdYds = carryTarget * (club.distSdPct / 100) * lie.distSd * 0.6 * pressure
+    latSdRad = club.latSdDeg * DEG * lie.latSd * 0.7 * pressure
+    mishitProb = 0
+    rollYds = Math.min(PUNCH_MAX_ROLL, club.roll * 1.5)
+  } else {
+    const fraction = SWING_FRACTION[shot.swing] ?? 1
+    const partial = shot.swing === 'full' ? 1 : 1.3
+    carryTarget = club.carry * fraction * lie.dist
+    distSdYds = carryTarget * (club.distSdPct / 100) * lie.distSd * partial * pressure
+    latSdRad = club.latSdDeg * DEG * lie.latSd * pressure
+    mishitProb = club.mishitRate * lie.mishit * pressure
+    rollYds = club.roll * fraction
+  }
+  mishitProb = clamp(mishitProb, 0, 0.95)
+
+  // 1. mishit
+  let mishit = false
+  if (!isPunch) mishit = rng.next() < mishitProb
+  if (mishit) events.push('mishit')
+
+  // 2-3. carry and direction
+  let carry = carryTarget + distSdYds * rng.normal()
+  const angle = aimBearing + latSdRad * rng.normal() * (mishit ? mishitLatMult : 1)
+  if (mishit) carry *= 0.3 + 0.4 * rng.next()
+  if (isPunch) carry = clamp(carry, PUNCH_CARRY_RANGE[0], PUNCH_CARRY_RANGE[1])
+  carry = Math.max(0, carry)
+
+  let carryPoint = project(from.pos, angle, carry)
+  const landing = surfaceAt(hole, carryPoint)
+  let roll = rollYds * surfaceRoll(landing) * (mishit ? 0.5 : 1)
+  if (isPunch) roll = Math.min(roll, PUNCH_MAX_ROLL)
+  let finalPoint = project(carryPoint, angle, roll)
+
+  // 4. trees on the flight path (not when already playing out of trees)
+  if (from.surface !== 'trees') {
+    const crossing = firstCrossing(hole, from.pos, carryPoint, 'trees')
+    if (crossing) {
+      const pHit = Math.min(0.9, crossing.depth / 30) * TREE_HIT_MULT[launch]
+      if (rng.next() < pHit) {
+        events.push('trees')
+        const along = Math.min(dist(from.pos, carryPoint), dist(from.pos, crossing.point) + 10 * rng.next())
+        carryPoint = project(from.pos, angle, along)
+        finalPoint = carryPoint
+      }
+    }
+  }
+
+  // punch stays within 30-100 yd unless the trees stopped it
+  if (isPunch && !events.includes('trees')) {
+    const d = dist(from.pos, finalPoint)
+    if (d > PUNCH_MAX_TOTAL) finalPoint = project(from.pos, angle, PUNCH_MAX_TOTAL)
+    else if (d < PUNCH_MIN_TOTAL) finalPoint = project(from.pos, angle, PUNCH_MIN_TOTAL)
+  }
+
+  // resolve the final point
+  let end: BallState = { pos: finalPoint, surface: surfaceAt(hole, finalPoint) }
+  let penalty = 0
+
+  if (end.surface === 'water') {
+    events.push('water')
+    penalty = 1
+    end = waterDrop(hole, from.pos, finalPoint)
+  } else if (end.surface === 'ob') {
+    events.push('ob')
+    penalty = 1
+    end = { pos: from.pos, surface: from.surface }
+  }
+
+  const result: ShotResult = {
+    end,
+    penalty,
+    carryPoint,
+    path: [from.pos, carryPoint, end.pos],
+    events,
+  }
+  if (end.surface === 'green' && penalty === 0) {
+    // 5. putts
+    result.putts = samplePutts(dist(end.pos, hole.pin) * 3, bag.handicap, rng)
+    events.push('holed_out_putts')
+  }
+  return result
+}
+
+/** Last point on the flight line before the water, stepped 1 yd back so it is outside the water area. */
+function waterDrop(hole: Hole, from: Vec2, ballEnd: Vec2): BallState {
+  const entry = firstCrossing(hole, from, ballEnd, 'water')?.point ?? from
+  const total = dist(from, entry)
+  let back = 1
+  let pos = entry
+  for (let i = 0; i < 40; i++) {
+    const t = total > 0 ? Math.max(0, (total - back) / total) : 0
+    pos = { x: from.x + (entry.x - from.x) * t, y: from.y + (entry.y - from.y) * t }
+    if (surfaceAt(hole, pos) !== 'water') break
+    back += 1
+  }
+  if (surfaceAt(hole, pos) === 'water') pos = from
+  return { pos, surface: surfaceAt(hole, pos) }
+}

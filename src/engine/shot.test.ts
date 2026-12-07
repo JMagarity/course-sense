@@ -1,0 +1,181 @@
+import { describe, it, expect } from 'vitest'
+import { simulateShot, allowedSwings, type SimContext, type ShotResult } from './shot'
+import { buildBag } from './player'
+import { makeRng } from './rng'
+import { dist, surfaceAt } from './geometry'
+import type { BallState, ClubId, Hole, ShotInput, Vec2 } from './types'
+import {
+  openFairwayHole, OPEN_FAIRWAY_BALL, deepRoughTreesHole, DEEP_ROUGH_TREES_BALL,
+  tightObTeeHole, TIGHT_OB_TEE_BALL, parFiveOverWaterHole, PAR_FIVE_WATER_BALL,
+} from '../course/fixtures'
+
+const ALL: ClubId[] = ['D', '3W', '5W', '4i', '5i', '6i', '7i', '8i', '9i', 'PW', 'GW', 'SW', 'LW', 'P']
+const bagFor = (handicap: number) => buildBag({ handicap, carryOverrides: {}, inBag: ALL, mode: 'real' })
+const ctxFor = (hole: Hole, handicap: number, pressure = 1): SimContext => ({ hole, bag: bagFor(handicap), pressure })
+
+function sample(ctx: SimContext, from: BallState, shot: ShotInput, n: number, seed = 1): ShotResult[] {
+  const rng = makeRng(seed)
+  return Array.from({ length: n }, () => simulateShot(ctx, from, shot, rng))
+}
+const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length
+const sd = (xs: number[]) => { const m = mean(xs); return Math.sqrt(mean(xs.map(x => (x - m) ** 2))) }
+
+describe('simulateShot: fairway basics', () => {
+  const ctx = ctxFor(openFairwayHole, 0)
+  const from = OPEN_FAIRWAY_BALL
+  const pin = openFairwayHole.pin
+  const club = ctx.bag.clubs.find(c => c.id === '7i')!
+
+  it('7i full: mean carry within 3% of club carry, lateral SD within 20% of carry*tan(latSd)', () => {
+    const rs = sample(ctx, from, { club: '7i', swing: 'full', aim: { x: 0, y: from.pos.y + 150 } }, 2000)
+    const carries = rs.map(r => dist(from.pos, r.carryPoint))
+    expect(Math.abs(mean(carries) / club.carry - 1)).toBeLessThan(0.03)
+    const lat = rs.map(r => r.carryPoint.x - from.pos.x)
+    const expected = club.carry * Math.tan((club.latSdDeg * Math.PI) / 180)
+    expect(Math.abs(sd(lat) / expected - 1)).toBeLessThan(0.2)
+  })
+
+  it('3/4 swing carries about 0.85 of full', () => {
+    const aim = { x: 0, y: from.pos.y + 150 }
+    const full = sample(ctx, from, { club: '7i', swing: 'full', aim }, 2000, 7).map(r => dist(from.pos, r.carryPoint))
+    const three = sample(ctx, from, { club: '7i', swing: '3/4', aim }, 2000, 8).map(r => dist(from.pos, r.carryPoint))
+    expect(Math.abs(mean(three) / mean(full) / 0.85 - 1)).toBeLessThan(0.03)
+  })
+
+  it('pressure 1.5 widens lateral dispersion', () => {
+    const aim = { x: 0, y: from.pos.y + 150 }
+    const lat = (p: number) => sample(ctxFor(openFairwayHole, 0, p), from, { club: '7i', swing: 'full', aim }, 2000, 3)
+      .map(r => r.carryPoint.x)
+    expect(sd(lat(1.5))).toBeGreaterThan(sd(lat(1.0)))
+  })
+
+  it('Review Focus 2: a 400 yd aim still travels 7i distance; an aim in OB runs without error', () => {
+    const far = sample(ctx, from, { club: '7i', swing: 'full', aim: { x: 0, y: from.pos.y + 400 } }, 2000, 5)
+      .map(r => dist(from.pos, r.carryPoint))
+    expect(Math.abs(mean(far) / club.carry - 1)).toBeLessThan(0.05)
+    const obCtx = ctxFor(tightObTeeHole, 0)
+    const rs = sample(obCtx, TIGHT_OB_TEE_BALL, { club: '7i', swing: 'full', aim: { x: 500, y: -300 } }, 50)
+    for (const r of rs) {
+      expect(Number.isFinite(r.end.pos.x)).toBe(true)
+      expect(Number.isFinite(r.end.pos.y)).toBe(true)
+    }
+    void pin
+  })
+
+  it('result has path [from, carryPoint, end] at minimum', () => {
+    const r = sample(ctx, from, { club: '7i', swing: 'full', aim: pin }, 1)[0]
+    expect(r.path.length).toBeGreaterThanOrEqual(3)
+    expect(r.path[0]).toEqual(from.pos)
+    expect(r.path[r.path.length - 1]).toEqual(r.end.pos)
+  })
+
+  it('is deterministic for a seed', () => {
+    const shot = { club: '7i' as ClubId, swing: 'full' as const, aim: pin }
+    expect(sample(ctx, from, shot, 5, 99)).toEqual(sample(ctx, from, shot, 5, 99))
+  })
+})
+
+describe('simulateShot: lies', () => {
+  const ctx = ctxFor(openFairwayHole, 18)
+  const pos: Vec2 = { x: 0, y: 235 }
+  const shot: ShotInput = { club: '5i', swing: 'full', aim: { x: 0, y: 400 } }
+
+  it('5i from deep rough carries under 60% of fairway carry and mishits more', () => {
+    const fw = sample(ctx, { pos, surface: 'fairway' }, shot, 3000, 11)
+    const dr = sample(ctx, { pos, surface: 'deep_rough' }, shot, 3000, 12)
+    const m = (rs: ShotResult[]) => mean(rs.map(r => dist(pos, r.carryPoint)))
+    expect(m(dr)).toBeLessThan(0.6 * m(fw))
+    const rate = (rs: ShotResult[]) => rs.filter(r => r.events.includes('mishit')).length / rs.length
+    expect(rate(dr)).toBeGreaterThan(rate(fw))
+  })
+
+  it('punch from deep rough always ends 30-100 yd from the start', () => {
+    const rs = sample(ctx, { pos, surface: 'deep_rough' }, { club: '7i', swing: 'punch', aim: { x: 0, y: 400 } }, 1000, 13)
+    for (const r of rs) {
+      const d = dist(pos, r.end.pos)
+      expect(d).toBeGreaterThanOrEqual(30)
+      expect(d).toBeLessThanOrEqual(100)
+      expect(r.events).not.toContain('mishit')
+    }
+  })
+
+  it('allowedSwings: no punch from a clean fairway, punch from deep rough or blocked line', () => {
+    const clean = allowedSwings(ctx, { pos, surface: 'fairway' }, '7i')
+    expect(clean).not.toContain('punch')
+    expect(clean).toEqual(expect.arrayContaining(['full', '3/4', '1/2']))
+    expect(allowedSwings(ctx, { pos, surface: 'deep_rough' }, '7i')).toContain('punch')
+    expect(allowedSwings(ctx, { pos, surface: 'trees' }, '7i')).toContain('punch')
+    const blockedCtx = ctxFor(deepRoughTreesHole, 18)
+    expect(allowedSwings(blockedCtx, { pos, surface: 'fairway' }, '7i')).toContain('punch')
+  })
+
+  it('allowedSwings: bunker bans D/3W; wedges get short-game swings inside 50 yd; putter none', () => {
+    expect(allowedSwings(ctx, { pos, surface: 'bunker' }, 'D')).toEqual([])
+    expect(allowedSwings(ctx, { pos, surface: 'bunker' }, '3W')).toEqual([])
+    expect(allowedSwings(ctx, { pos, surface: 'bunker' }, '5i').length).toBeGreaterThan(0)
+    const near = { pos: { x: 0, y: 370 }, surface: 'rough' as const }
+    expect(allowedSwings(ctx, near, 'SW')).toEqual(expect.arrayContaining(['chip', 'pitch', 'lob']))
+    expect(allowedSwings(ctx, near, '7i')).not.toContain('chip')
+    expect(allowedSwings(ctx, { pos, surface: 'fairway' }, 'SW')).not.toContain('chip')
+    expect(allowedSwings(ctx, near, 'P')).toEqual([])
+  })
+})
+
+describe('simulateShot: scenarios', () => {
+  it('deepRoughTreesHole, 18 hcp 5i at the green: >35% trees or mishit', () => {
+    const ctx = ctxFor(deepRoughTreesHole, 18)
+    const rs = sample(ctx, DEEP_ROUGH_TREES_BALL, { club: '5i', swing: 'full', aim: deepRoughTreesHole.pin }, 2000, 21)
+    const bad = rs.filter(r => r.events.includes('trees') || r.events.includes('mishit')).length / rs.length
+    expect(bad).toBeGreaterThan(0.35)
+  })
+
+  it('tightObTeeHole: driver aimed into OB gives penalty 1 and returns to the tee', () => {
+    const ctx = ctxFor(tightObTeeHole, 18)
+    const rs = sample(ctx, TIGHT_OB_TEE_BALL, { club: 'D', swing: 'full', aim: { x: 120, y: 200 } }, 200, 31)
+    const obs = rs.filter(r => r.events.includes('ob'))
+    expect(obs.length).toBeGreaterThan(150)
+    for (const r of obs) {
+      expect(r.penalty).toBe(1)
+      expect(r.end.pos).toEqual(TIGHT_OB_TEE_BALL.pos)
+      expect(r.end.surface).toBe(TIGHT_OB_TEE_BALL.surface)
+    }
+  })
+
+  it('water: ball drops outside the water with a 1 stroke penalty', () => {
+    const ctx = ctxFor(parFiveOverWaterHole, 18)
+    const rs = sample(ctx, PAR_FIVE_WATER_BALL, { club: '4i', swing: 'full', aim: parFiveOverWaterHole.pin }, 500, 41)
+    const wet = rs.filter(r => r.events.includes('water'))
+    expect(wet.length).toBeGreaterThan(50)
+    for (const r of wet) {
+      expect(r.penalty).toBe(1)
+      expect(surfaceAt(parFiveOverWaterHole, r.end.pos)).not.toBe('water')
+      expect(r.end.surface).not.toBe('water')
+      expect(r.end.pos.y).toBeLessThan(445)
+    }
+  })
+
+  it('a ball finishing on the green gets putts sampled and holed_out_putts', () => {
+    const ctx = ctxFor(openFairwayHole, 0)
+    const rs = sample(ctx, OPEN_FAIRWAY_BALL, { club: '7i', swing: 'full', aim: openFairwayHole.pin }, 500, 51)
+    const greens = rs.filter(r => r.end.surface === 'green')
+    expect(greens.length).toBeGreaterThan(10)
+    for (const r of greens) {
+      expect(r.events).toContain('holed_out_putts')
+      expect([1, 2, 3, 4]).toContain(r.putts)
+    }
+    for (const r of rs.filter(r => r.end.surface !== 'green')) {
+      expect(r.putts).toBeUndefined()
+      expect(r.events).not.toContain('holed_out_putts')
+    }
+  })
+
+  it('chip/pitch/lob land near the aim, clamped to the shot range', () => {
+    const ctx = ctxFor(openFairwayHole, 10)
+    const from: BallState = { pos: { x: 0, y: 360 }, surface: 'rough' }
+    const aim = { x: 0, y: 385 } // 25 yd
+    const rs = sample(ctx, from, { club: 'SW', swing: 'chip', aim }, 1000, 61)
+    expect(Math.abs(mean(rs.map(r => dist(from.pos, r.carryPoint))) / 25 - 1)).toBeLessThan(0.1)
+    const far = sample(ctx, from, { club: 'SW', swing: 'chip', aim: { x: 0, y: 440 } }, 500, 62)
+    expect(mean(far.map(r => dist(from.pos, r.carryPoint)))).toBeLessThan(33)
+  })
+})
