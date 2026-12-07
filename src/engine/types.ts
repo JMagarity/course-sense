@@ -13,6 +13,8 @@ export type Hole = {
   pin: Vec2
   areas: Area[]
   bounds: { min: Vec2; max: Vec2 }
+  /** Decision-feature tags (see FEATURE_TAGS in course/course.ts). */
+  features?: string[]
 }
 
 export type Course = { name: string; holes: Hole[] }

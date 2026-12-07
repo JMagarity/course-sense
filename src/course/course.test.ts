@@ -1,0 +1,132 @@
+import { describe, expect, it } from 'vitest'
+import { loadCourse, validateHole } from './course.ts'
+import { surfaceAt, dist } from '../engine/geometry'
+import type { Hole } from '../engine/types'
+import { openFairwayHole } from './fixtures'
+
+const course = loadCourse()
+const count = (tag: string) => course.holes.filter((h) => h.features?.includes(tag)).length
+
+describe('course data', () => {
+  it('has a name and 18 holes numbered 1-18 with par 70-72', () => {
+    expect(course.name.length).toBeGreaterThan(3)
+    expect(course.holes.map((h) => h.number)).toEqual(Array.from({ length: 18 }, (_, i) => i + 1))
+    const par = course.holes.reduce((s, h) => s + h.par, 0)
+    expect(par).toBeGreaterThanOrEqual(70)
+    expect(par).toBeLessThanOrEqual(72)
+  })
+
+  it('every hole has a tee area holding the tee and a green area holding the pin', () => {
+    for (const h of course.holes) {
+      expect(surfaceAt(h, h.tee), `hole ${h.number} tee`).toBe('tee')
+      expect(surfaceAt(h, h.pin), `hole ${h.number} pin`).toBe('green')
+      for (const a of h.areas) expect(a.points.length, `hole ${h.number} ${a.surface}`).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it('hole lengths are realistic for their par', () => {
+    const range = { 3: [120, 220], 4: [300, 460], 5: [470, 580] } as const
+    for (const h of course.holes) {
+      const len = dist(h.tee, h.pin)
+      const [lo, hi] = range[h.par]
+      expect(len, `hole ${h.number}`).toBeGreaterThanOrEqual(lo)
+      expect(len, `hole ${h.number}`).toBeLessThanOrEqual(hi)
+    }
+  })
+
+  it('validates clean hole by hole', () => {
+    for (const h of course.holes) expect(validateHole(h), `hole ${h.number}`).toEqual([])
+  })
+
+  it('has the required variety of decisions', () => {
+    expect(count('forced_carry_water')).toBeGreaterThanOrEqual(2)
+    expect(count('dogleg')).toBeGreaterThanOrEqual(2)
+    expect(count('reachable_par5_water')).toBeGreaterThanOrEqual(1)
+    expect(count('ob_tee_shot')).toBeGreaterThanOrEqual(2)
+    expect(count('short_par4')).toBeGreaterThanOrEqual(1)
+    expect(count('trees')).toBeGreaterThanOrEqual(6)
+  })
+
+  it('features match the geometry they claim', () => {
+    for (const h of course.holes) {
+      const has = (s: string) => h.areas.some((a) => a.surface === s)
+      if (h.features!.includes('trees')) expect(has('trees'), `hole ${h.number}`).toBe(true)
+      if (h.features!.includes('ob_tee_shot')) expect(has('ob'), `hole ${h.number}`).toBe(true)
+      if (h.features!.includes('forced_carry_water')) expect(has('water'), `hole ${h.number}`).toBe(true)
+      if (h.features!.includes('reachable_par5_water')) {
+        expect(h.par).toBe(5)
+        expect(has('water'), `hole ${h.number}`).toBe(true)
+      }
+      if (h.features!.includes('short_par4')) expect(dist(h.tee, h.pin)).toBeLessThan(365)
+    }
+  })
+
+  it('OB reaches the edge of bounds and the tee shot can go OB', () => {
+    for (const h of course.holes.filter((x) => x.features!.includes('ob_tee_shot'))) {
+      const { min, max } = h.bounds
+      // just inside the bounds edge on at least one side is OB, and a 45-degree 300yd drive stays inside bounds
+      const edgeSamples = [
+        { x: min.x + 1, y: (min.y + max.y) / 2 },
+        { x: max.x - 1, y: (min.y + max.y) / 2 },
+      ]
+      expect(edgeSamples.some((p) => surfaceAt(h, p) === 'ob'), `hole ${h.number}`).toBe(true)
+      for (const sx of [-1, 1]) {
+        const p = { x: sx * 212, y: 212 }
+        expect(p.x).toBeGreaterThan(min.x)
+        expect(p.x).toBeLessThan(max.x)
+        expect(p.y).toBeLessThan(max.y)
+      }
+    }
+  })
+})
+
+describe('validateHole', () => {
+  const clone = (h: Hole): Hole => JSON.parse(JSON.stringify(h))
+  const base = (): Hole => ({ ...clone(openFairwayHole), features: [] })
+
+  it('accepts a good hole', () => {
+    expect(validateHole(base())).toEqual([])
+  })
+  it('flags a polygon with fewer than 3 points', () => {
+    const h = base()
+    h.areas.push({ surface: 'bunker', points: [{ x: 0, y: 100 }, { x: 5, y: 100 }] })
+    expect(validateHole(h).join('|')).toMatch(/fewer than 3/)
+  })
+  it('flags a pin that is not on a green', () => {
+    const h = base()
+    h.pin = { x: 80, y: 300 }
+    expect(validateHole(h).join('|')).toMatch(/pin/)
+  })
+  it('flags a tee outside the tee area', () => {
+    const h = base()
+    h.tee = { x: 60, y: 100 }
+    expect(validateHole(h).join('|')).toMatch(/tee/)
+  })
+  it('flags an area that pokes outside bounds', () => {
+    const h = base()
+    h.areas.push({ surface: 'trees', points: [{ x: 0, y: 100 }, { x: 500, y: 100 }, { x: 0, y: 150 }] })
+    expect(validateHole(h).join('|')).toMatch(/outside bounds/)
+  })
+  it('flags a length that does not suit the par', () => {
+    const h = base()
+    h.par = 3
+    expect(validateHole(h).join('|')).toMatch(/length/)
+  })
+  it('flags a trees tag with no trees area, and an ob tag with no ob area', () => {
+    const h = base()
+    h.features = ['trees', 'ob_tee_shot']
+    const msg = validateHole(h).join('|')
+    expect(msg).toMatch(/trees/)
+    expect(msg).toMatch(/ob/i)
+  })
+  it('flags an OB area that stops short of the bounds edge', () => {
+    const h = base()
+    h.areas.splice(1, 0, { surface: 'ob', points: [{ x: -90, y: 0 }, { x: -60, y: 0 }, { x: -60, y: 100 }, { x: -90, y: 100 }] })
+    expect(validateHole(h).join('|')).toMatch(/reach/)
+  })
+  it('flags unknown feature tags', () => {
+    const h = base()
+    h.features = ['volcano']
+    expect(validateHole(h).join('|')).toMatch(/unknown feature/)
+  })
+})
