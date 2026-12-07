@@ -1,0 +1,51 @@
+# Data sources for handicap.ts
+
+Anchors are at handicaps 0, 5, 10, 15, 20, 25, 30, 36 and are linearly interpolated. All values are
+plausible approximations drawn from the public figures below, not copied from a single dataset, and are
+expected to be tuned in Task 9 (calibration). Figures were recalled from the published material, not
+re-fetched while building; check them before relying on any single number.
+
+## Carry distances (CARRY, ROLL)
+- Arccos "Average Distance by Handicap" / driver and iron distance by handicap articles
+  (arccosgolf.com blog; data from millions of tracked shots). Anchors: scratch driver carry about 250 yd,
+  ~18 handicap about 205-210 yd, ~30 about 180 yd. 7-iron: scratch about 165-170, ~18 about 135-140.
+- Shot Scope "Average club distances by handicap" (shotscope.com blog). Used to cross-check the 7i and
+  driver rows and the spacing between clubs (about 10-12 yd per iron at low handicaps, 8-10 at high).
+- Club gaps for woods, hybrids/long irons and wedges are interpolated by constant-gap spacing between those
+  anchors (sparse public data). 4i/5i also stand in for hybrids.
+- ROLL is invented from typical fairway run-out (about 20 yd driver for a low handicap, falling for higher
+  lofts and slower swing speeds). No direct source; tune in Task 9.
+
+## Dispersion (distSdPct, latSdDeg) and mishits (mishitRate)
+- Broadie, "Every Shot Counts" (2014), chapters on driving and approach: tour and amateur dispersion, the
+  share of drives that miss fairways, and how errors scale with skill.
+- Arccos / Shot Scope fairways-hit and greens-in-regulation by handicap (about 55-60% fairways for scratch
+  falling to about 30-35% at 30; GIR about 60-65% for scratch falling to about 5-10% at 30). latSdDeg
+  anchors were chosen so a 4 degree driver SD on 250 yd gives a fairway-hit rate near 60% on a 30-yd-wide
+  fairway, and the handicap factors reproduce the published fall-off in GIR.
+- distSdPct (carry SD as a percentage of carry): about 3% for a scratch mid-iron rising to about 7-8% at
+  36, a judgement from Broadie's distance-control discussion. Driver and woods are a bit higher, wedges a
+  bit lower.
+- mishitRate is the probability of a big miss (shank, top, chunk, severe slice). Scratch about 3-4% rising
+  to about 24% at 36 (base per club times the handicap curve). This is an estimate; no public dataset
+  separates mishits cleanly.
+- Learning mode multiplies mishitRate by 0.75 (project rule, not sourced).
+
+## Short game (shortGameSdPct)
+- Broadie, "Every Shot Counts": proximity from 30 yd for tour players is about 15 ft mean radial; amateurs
+  are roughly two to three times as far away. Arccos/Shot Scope up-and-down rates by handicap (about 50%
+  scratch, about 15-20% at 30) were used to scale the curve.
+- Stored as the per-axis SD as a percentage of shot length, 12% at scratch to 36% at handicap 36. At the
+  reference 30-yd shot that is 3.6 yd to 10.8 yd (shortGameSdYds).
+
+## Putting (puttMakeScale, threePuttPct, TOUR_MAKE_CURVE)
+- TOUR_MAKE_CURVE: PGA Tour make percentages by distance as popularised in Broadie's "Every Shot Counts"
+  (about 96% at 3 ft, 77% at 5 ft, 50% at 8 ft, 40% at 10 ft, 23% at 15 ft, 15% at 20 ft, 7% at 30 ft);
+  points between are linear and ends extrapolated.
+- puttMakeScale models a handicap player as making putts at tour rates from a proportionally longer
+  distance: P(make at d ft) = TOUR(d * makeScale). Scale 1.25 at scratch up to 3.0 at 36. Broadie's
+  amateur comparisons (for example about 20% at 10 ft for a 20 handicap versus 40% for tour) support the
+  middle of that range; the ends are extrapolated.
+- threePuttPct: chance of a 3-putt or worse from 30 ft (4% scratch to 28% at 36), scaled from Broadie's
+  3-putt rates for pros versus amateurs and Arccos putts-per-round by handicap (about 29-30 putts for
+  scratch to about 36-38 at 30). Task 3 should grow it with distance.
