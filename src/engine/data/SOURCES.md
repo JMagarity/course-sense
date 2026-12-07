@@ -49,3 +49,30 @@ re-fetched while building; check them before relying on any single number.
 - threePuttPct: chance of a 3-putt or worse from 30 ft (4% scratch to 28% at 36), scaled from Broadie's
   3-putt rates for pros versus amateurs and Arccos putts-per-round by handicap (about 29-30 putts for
   scratch to about 36-38 at 30). Task 3 should grow it with distance.
+
+# Data sources for baseline.ts and putting.ts (Task 3)
+
+All values below are from recollection of the published figures, not re-fetched; treat as approximate.
+
+## Expected strokes (baseline.ts)
+- Scratch curve: Broadie, "Every Shot Counts" (2014) / PGA Tour ShotLink baselines (fairway and tee):
+  about 2.8 from 100 yd, 2.98 from 160, 3.19 from 200, 3.8 from 300, 4.05 from 400, 4.4 from 500.
+  Tee uses the fairway curve. Short-range values (2.1 at 5 yd to 2.5 at 30 yd) are the author's
+  interpolation of the same sources.
+- Rough, deep rough, trees and bunker: additive offsets / a direct table in the spirit of Broadie's
+  lie tables (rough about +0.2 at 150 yd; greenside sand about 2.4-2.5 at 10-20 yd). Deep rough and trees
+  (a recovery shot) are invented extensions, and trees is slightly worse than deep rough.
+- Handicap increment: g(h) = h/18 times K(distance), with K(150 yd) = 0.7 so an 18 handicap costs about
+  0.7 more than scratch from 150 yd, K(400 yd) = 1.1. Scaled up for bad lies (rough x1.1, deep rough and
+  bunker x1.25, trees x1.3). This follows the shape of Broadie's skill-level tables (the gap grows with
+  distance) but the numbers are the author's. Tune in Task 9.
+- 'water' and 'ob' throw: no ball rests there (drop / replay first), so a lookup is a caller bug.
+- 'green': expectedPutts(yards x 3, handicap).
+
+## Putting model (putting.ts)
+- P(1 putt) = TOUR_MAKE_CURVE(feet x makeScale); beyond 100 ft the make rate decays exponentially.
+- P(3 or more) = threePuttPct x (feet / 30)^1.2, capped at 0.7 and at 1 - P(1); 10% of that mass is
+  a 4-putt, the rest a 3-putt; P(2) is the remainder. expectedPutts is the exact mean of this
+  distribution and samplePutts draws from it.
+- Changed in Task 3: puttMakeScale at handicap 0 lowered from 1.25 to 1.05 so scratch gives about 1.06
+  putts from 3 ft and about 1.88 from 20 ft (the Task 3 test bands 1.02-1.08 and 1.80-1.95).

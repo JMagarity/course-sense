@@ -72,7 +72,7 @@ const SHORT_GAME_SD_PCT: Cols = [12, 14, 17, 20, 24, 28, 32, 36]
 // Putting. Make probability at distance d feet = TOUR_MAKE_CURVE(d * makeScale):
 // the player's putts behave like tour putts from a proportionally longer distance.
 // threePuttPct: chance of a 3-putt (or worse) from the reference 30 ft.
-const PUTT_MAKE_SCALE: Cols = [1.25, 1.45, 1.7, 1.95, 2.2, 2.45, 2.7, 3.0]
+const PUTT_MAKE_SCALE: Cols = [1.05, 1.45, 1.7, 1.95, 2.2, 2.45, 2.7, 3.0]
 const THREE_PUTT_PCT: Cols = [0.04, 0.06, 0.09, 0.12, 0.16, 0.20, 0.24, 0.28]
 
 /** Tour make-rate by distance in feet (Broadie / PGA Tour), linearly interpolated. */
