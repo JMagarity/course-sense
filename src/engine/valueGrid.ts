@@ -4,11 +4,13 @@
 import type { BallState, ClubId, ShotInput, Surface, Swing, Vec2 } from './types'
 import type { ClubSpec } from './player'
 import { allowedSwings, simulateShot, type SimContext } from './shot'
-import { dist, surfaceAt } from './geometry'
-import { makeRng } from './rng'
+import { dist, lineBlocked, surfaceAt } from './geometry'
+import { makeRng, type Rng } from './rng'
 import { seedE } from './data/baseline'
 import { expectedPutts } from './putting'
-import { fairwayCenterAt, greenCenter, nominalCarry, nominalTotal, RANGE_MULT, safeSideAim } from './options'
+import {
+  chipOutAim, chipOutClub, clearLineAim, fairwayCenterAt, greenCenter, nominalCarry, nominalTotal, RANGE_MULT, safeSideAim,
+} from './options'
 
 export type ValueGrid = {
   origin: Vec2
@@ -63,22 +65,52 @@ export function valueAt(grid: ValueGrid, ctx: SimContext, ball: BallState): numb
 }
 
 /**
- * Seed of the rng a cell uses in one pass and stage: a 32-bit mix of the build seed, the pass
- * and the stage. It deliberately does not depend on the cell: every cell gets a fresh rng with
- * the same stream (common random numbers across cells), so neighbouring cells see the same
- * draws and differ only through the geometry. That keeps the grid spatially smooth (relative
- * values are what the grid is for); measured on parFiveOverWaterHole (18 hcp, fairway cells),
- * the mean gap between a cell and its neighbours fell from 0.078 to 0.028 strokes.
+ * Seed of the rng stream for one cell in one pass and stage: a 32-bit mix of the build seed,
+ * the pass, the cell index and the stage. Cells get independent streams (so an unlucky stream
+ * cannot shift the whole grid); within a cell every option replays the same stream (common
+ * random numbers), so options are compared on the same draws.
  */
-function streamSeed(seed: number, iter: number, stage: number): number {
+function streamSeed(seed: number, iter: number, cell: number, stage: number): number {
   let h = (seed ^ 0x9e3779b9) >>> 0
-  for (const k of [iter, stage]) {
+  for (const k of [iter, cell, stage]) {
     h = Math.imul(h ^ k, 0x85ebca6b) >>> 0
     h = (h ^ (h >>> 13)) >>> 0
     h = Math.imul(h, 0xc2b2ae35) >>> 0
     h = (h ^ (h >>> 16)) >>> 0
   }
   return h
+}
+
+/**
+ * Antithetic sampling: samples come in pairs, and the second of a pair replays the first one's
+ * draws mirrored (u -> 1 - u, z -> -z), e.g. a push right is paired with a pull left. Draws past
+ * the recorded ones come fresh from the base stream. Halves the noise from symmetric spread.
+ */
+class AntitheticRng implements Rng {
+  private uniforms: number[] = []
+  private normals: number[] = []
+  private mirror = false
+  private iu = 0
+  private iz = 0
+  constructor(private readonly base: Rng) {}
+  startSample(k: number): void {
+    this.mirror = k % 2 === 1
+    this.iu = 0
+    this.iz = 0
+    if (!this.mirror) { this.uniforms = []; this.normals = [] }
+  }
+  next(): number {
+    if (this.mirror) return this.iu < this.uniforms.length ? 1 - this.uniforms[this.iu++] : this.base.next()
+    const u = this.base.next()
+    this.uniforms.push(u)
+    return u
+  }
+  normal(): number {
+    if (this.mirror) return this.iz < this.normals.length ? -this.normals[this.iz++] : this.base.normal()
+    const z = this.base.normal()
+    this.normals.push(z)
+    return z
+  }
 }
 
 type CellPlan = { options: ShotInput[]; inPlay: boolean }
@@ -93,14 +125,18 @@ type CellPlan = { options: ShotInput[]; inPlay: boolean }
  *    reach. Each target takes the shot whose nominal carry+roll is nearest it. Partial swings
  *    (3/4, 1/2) join the pool only when even the shortest full swing overshoots the target.
  *    Carries over 1.15 x d are excluded, as in candidateOptions.
- *  - A punch (when allowedSwings offers one) with the club whose punch is longest.
- *  - Aims (at most 3 per shot): a shot that reaches the green aims at the pin, the green center
- *    and the safe side; a shorter shot aims along the pin line and at the fairway center at its
- *    distance (which also covers sideways chip-outs); short-game shots aim at the pin.
+ *  - A punch (when allowedSwings offers one) with the longest-punching club allowed to punch.
+ *  - Aims: a shot that reaches the green aims at the pin, the green center and the safe side; a
+ *    shorter shot aims along the pin line and at the fairway center at its distance; short-game
+ *    shots aim at the pin.
+ *  - When trees block the line to the pin (in-play cells): every full/partial/punch shot also
+ *    aims at the clear-line point around them (clearLineAim), and a chip-out punch goes to
+ *    chipOutAim, as in candidateOptions.
  * Cells out of play (see IN_PLAY_YDS) keep only the first shot and the punch, aimed at the pin
  * and the fairway center; buildValueGrid gives them screening samples only, on the first pass only.
+ * Exported for tests.
  */
-function planCell(ctx: SimContext, ball: BallState, inPlay: boolean, center: Vec2): CellPlan {
+export function planCell(ctx: SimContext, ball: BallState, inPlay: boolean, center: Vec2): CellPlan {
   const { hole, bag } = ctx
   const d = dist(ball.pos, hole.pin)
   const clubs = bag.clubs.filter(c => c.id !== 'P')
@@ -147,11 +183,20 @@ function planCell(ctx: SimContext, ball: BallState, inPlay: boolean, center: Vec
 
   // Drop shots allowedSwings does not offer from this lie.
   const legal = shots.filter(s => swingsOf(s.club.id).includes(s.swing))
-  const anyClub = legal[0]?.club ?? clubs[0]
-  if (anyClub && swingsOf(anyClub.id).includes('punch')) {
-    const punchClub = clubs.reduce((b, c) => (nominalTotal(c, 'punch') > nominalTotal(b, 'punch') ? c : b))
-    if (swingsOf(punchClub.id).includes('punch')) legal.push({ club: punchClub, swing: 'punch', total: nominalTotal(punchClub, 'punch') })
+  // Punch: the longest-punching club that may punch from this lie (from sand that is not the D).
+  // Whether a punch is offered does not depend on the club (beyond sand barring D/3W), so one
+  // allowedSwings call on a club sand allows answers it; then the clubs are tried longest first.
+  const probe = clubs.find(fullOk)
+  const punchOffered = probe !== undefined && swingsOf(probe.id).includes('punch')
+  if (punchOffered) {
+    const byPunch = [...clubs].sort((x, y) => nominalTotal(y, 'punch') - nominalTotal(x, 'punch'))
+    const punchClub = byPunch.find(c => swingsOf(c.id).includes('punch'))
+    if (punchClub) legal.push({ club: punchClub, swing: 'punch', total: nominalTotal(punchClub, 'punch') })
   }
+  // Trees on the line to the pin (which implies a punch is offered): aims around them and a
+  // short chip-out (see candidateOptions).
+  const blocked = punchOffered && lineBlocked(hole, ball.pos, hole.pin)
+  const clear = blocked && inPlay ? clearLineAim(hole, ball.pos) : null
 
   const chosen = inPlay ? legal : legal.filter((s, i) => i === 0 || s.swing === 'punch')
   const options: ShotInput[] = []
@@ -175,6 +220,12 @@ function planCell(ctx: SimContext, ball: BallState, inPlay: boolean, center: Vec
       push(s.club, s.swing, hole.pin)
       push(s.club, s.swing, fairwayCenterAt(hole, ball.pos, s.total))
     }
+    if (clear && s.swing !== 'chip' && s.swing !== 'pitch' && s.swing !== 'lob') push(s.club, s.swing, clear)
+  }
+  if (blocked && inPlay) {
+    const aim = chipOutAim(hole, ball.pos)
+    const club = aim && chipOutClub(ctx, ball, dist(ball.pos, aim), swingsOf)
+    if (aim && club) push(club, 'punch', aim)
   }
   return { options, inPlay }
 }
@@ -265,9 +316,10 @@ export function buildValueGrid(ctx: SimContext, opts: BuildOptions): ValueGrid {
   for (const i of active) plans.set(i, planCell(ctx, { pos: centerOf(i), surface: surfaces[i] }, mask[i] === 1, center))
 
   const meanOf = (from: BallState, shot: ShotInput, seed: number, count: number): number => {
-    const rng = makeRng(seed)
+    const rng = new AntitheticRng(makeRng(seed))
     let sum = 0
     for (let k = 0; k < count; k++) {
+      rng.startSample(k)
       const r = simulateShot(ctx, from, shot, rng)
       sum += r.penalty + valueAt(grid, ctx, r.end)
     }
@@ -280,14 +332,14 @@ export function buildValueGrid(ctx: SimContext, opts: BuildOptions): ValueGrid {
       const { options, inPlay } = plans.get(i)!
       if (options.length === 0 || (!inPlay && iter > 0)) continue
       const from: BallState = { pos: centerOf(i), surface: surfaces[i] }
-      const s1 = streamSeed(opts.seed, iter, 1)
+      const s1 = streamSeed(opts.seed, iter, i, 1)
       const screened = options.map(o => ({ o, m: meanOf(from, o, s1, screen) }))
       let best: number
       if (!inPlay || screen >= samples) {
         best = Math.min(...screened.map(x => x.m))
       } else {
         screened.sort((a, b) => a.m - b.m)
-        const s2 = streamSeed(opts.seed, iter, 2)
+        const s2 = streamSeed(opts.seed, iter, i, 2)
         const rest = samples - screen
         best = Infinity
         for (const { o, m } of screened.slice(0, FINALISTS)) {

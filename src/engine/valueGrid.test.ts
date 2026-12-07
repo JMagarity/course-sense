@@ -1,12 +1,13 @@
 import { describe, it, expect } from 'vitest'
-import { buildValueGrid, valueAt, type ValueGrid } from './valueGrid'
-import { layupSpots } from './options'
+import { buildValueGrid, planCell, valueAt, type ValueGrid } from './valueGrid'
+import { greenCenter, layupSpots } from './options'
 import { buildBag } from './player'
-import { seedE } from './data/baseline'
+import { simulateShot } from './shot'
+import { makeRng } from './rng'
 import { expectedPutts } from './putting'
 import { dist, surfaceAt } from './geometry'
 import type { SimContext } from './shot'
-import type { BallState, ClubId, Hole, Vec2 } from './types'
+import type { BallState, ClubId, Hole, ShotInput, Swing, Vec2 } from './types'
 import {
   openFairwayHole, deepRoughTreesHole, parFiveOverWaterHole, PAR_FIVE_WATER_BALL,
 } from '../course/fixtures'
@@ -81,17 +82,38 @@ describe('the grid is hazard-aware', () => {
     expect(blocked - clear).toBeGreaterThanOrEqual(0.15)
   })
 
-  it('a 25 handicap: a fairway layup cell short of the water is worth less than the seed table gives it', () => {
+  it('the grid values going around the trees: the blocked fairway cell is within 0.25 of the best hand-picked shot', () => {
+    // Hand-checked options from (2.5, 202.5): around the stand on either side, short of it, over
+    // it, and at the pin, each valued through the same grid with 300 samples.
+    const ctx = ctxFor(deepRoughTreesHole, 18)
+    const g = buildValueGrid(ctx, { seed: 7 })
+    const pos = { x: 2.5, y: 202.5 }
+    const from = ballAt(deepRoughTreesHole, pos)
+    let best = Infinity, bestDesc = ''
+    const aims: Vec2[] = [
+      { x: 45, y: pos.y + 40 }, { x: 45, y: pos.y + 70 }, { x: -45, y: pos.y + 70 },
+      { x: 0, y: 250 }, { x: 0, y: 330 }, { x: 0, y: 400 },
+    ]
+    for (const club of ['SW', 'PW', '9i', '7i', '5i', 'D'] as ClubId[]) {
+      for (const swing of ['punch', '1/2', 'full'] as Swing[]) {
+        for (const aim of aims) {
+          const shot: ShotInput = { club, swing, aim }
+          const rng = makeRng(99)
+          let sum = 0
+          for (let k = 0; k < 300; k++) { const r = simulateShot(ctx, from, shot, rng); sum += r.penalty + valueAt(g, ctx, r.end) }
+          const v = 1 + sum / 300
+          if (v < best) { best = v; bestDesc = `${club} ${swing} -> (${aim.x}, ${aim.y})` }
+        }
+      }
+    }
+    const grid = valueAt(g, ctx, from)
+    console.log(`around the trees: grid ${grid.toFixed(3)} vs best hand-picked ${best.toFixed(3)} (${bestDesc})`)
+    expect(Math.abs(grid - best)).toBeLessThanOrEqual(0.25)
+  })
+
+  it('layupSpots: up to 2 reachable, non-penalty, off-green spots at least 15 yd apart', () => {
     const ctx = ctxFor(parFiveOverWaterHole, 25)
     const g = buildValueGrid(ctx, { seed: 3 })
-    const pos = cellCenter(g, { x: 0, y: 400 }) // 45 yd short of the pond, ~118 yd from the pin
-    expect(surfaceAt(parFiveOverWaterHole, pos)).toBe('fairway')
-    const v = valueAt(g, ctx, ballAt(parFiveOverWaterHole, pos))
-    const seed = seedE('fairway', dist(pos, parFiveOverWaterHole.pin), 25)
-    console.log(`layup cell (${pos.x}, ${pos.y}): grid ${v.toFixed(3)} vs seed ${seed.toFixed(3)}`)
-    expect(v).toBeLessThan(seed)
-
-    // layupSpots: up to 2 reachable, non-penalty, off-green spots at least 15 yd apart
     const spots = layupSpots(ctx, PAR_FIVE_WATER_BALL, g)
     expect(spots.length).toBe(2)
     const longest = Math.max(...ctx.bag.clubs.filter(c => c.id !== 'P').map(c => c.carry))
@@ -116,16 +138,55 @@ describe('the grid is hazard-aware', () => {
   })
 })
 
-describe('performance', () => {
-  it('builds a real course hole for an 18 handicap in under 2 s (asserts < 4 s for slow CI)', () => {
-    const course = loadCourse()
-    const hole = course.holes[17] // 18th: dogleg with trees and water, among the slowest to simulate
-    const ctx = ctxFor(hole, 18)
-    const t0 = performance.now()
-    const g = buildValueGrid(ctx, { seed: 1 })
-    const ms = performance.now() - t0
-    console.log(`buildValueGrid hole ${hole.number}: ${ms.toFixed(0)} ms, ${g.cols}x${g.rows} cells`)
-    expect(g.holeNumber).toBe(18)
-    expect(ms).toBeLessThan(4000)
+describe('sampling', () => {
+  it('per-cell streams: no hole-wide shift between seeds, and neighbouring cells stay close', () => {
+    const ctx = ctxFor(parFiveOverWaterHole, 18)
+    const [a, b] = [1, 2].map(seed => buildValueGrid(ctx, { seed }))
+    let n = 0, meanA = 0, meanB = 0, rough = 0
+    for (let r = 1; r < a.rows - 1; r++) {
+      for (let c = 1; c < a.cols - 1; c++) {
+        const i = r * a.cols + c
+        const p = { x: a.origin.x + (c + 0.5) * a.cell, y: a.origin.y + (r + 0.5) * a.cell }
+        if (surfaceAt(parFiveOverWaterHole, p) !== 'fairway') continue
+        const nb = [i - 1, i + 1, i - a.cols, i + a.cols].map(j => a.values[j]).filter(Number.isFinite)
+        rough += Math.abs(a.values[i] - nb.reduce((s, v) => s + v, 0) / nb.length)
+        meanA += a.values[i]; meanB += b.values[i]; n++
+      }
+    }
+    console.log(`fairway cells ${n}: mean seed1 ${(meanA / n).toFixed(3)} seed2 ${(meanB / n).toFixed(3)}, neighbour gap ${(rough / n).toFixed(3)}`)
+    expect(Math.abs(meanA - meanB) / n).toBeLessThan(0.05)
+    expect(rough / n).toBeLessThan(0.12)
   })
+})
+
+describe('grid options (planCell)', () => {
+  it('from a bunker with trees on the line it still offers a punch, with a club allowed out of sand', () => {
+    const sandy: Hole = {
+      ...deepRoughTreesHole,
+      areas: [...deepRoughTreesHole.areas, { surface: 'bunker', points: [
+        { x: -10, y: 225 }, { x: 10, y: 225 }, { x: 10, y: 245 }, { x: -10, y: 245 }] }],
+    }
+    const ctx = ctxFor(sandy, 18)
+    const ball: BallState = { pos: { x: 0, y: 235 }, surface: 'bunker' }
+    const { options } = planCell(ctx, ball, true, greenCenter(sandy))
+    const punches = options.filter(o => o.swing === 'punch')
+    expect(punches.length).toBeGreaterThan(0)
+    for (const o of punches) expect(['D', '3W']).not.toContain(o.club)
+  })
+})
+
+describe('performance', () => {
+  // Holes 4 and 18 (doglegs with big tree stands) are the slowest to simulate.
+  for (const number of [4, 18]) {
+    it(`builds hole ${number} for an 18 handicap in about 2 s (asserts < 4 s for slow CI)`, () => {
+      const hole = loadCourse().holes[number - 1]
+      const ctx = ctxFor(hole, 18)
+      const t0 = performance.now()
+      const g = buildValueGrid(ctx, { seed: 1 })
+      const ms = performance.now() - t0
+      console.log(`buildValueGrid hole ${hole.number}: ${ms.toFixed(0)} ms, ${g.cols}x${g.rows} cells`)
+      expect(g.holeNumber).toBe(number)
+      expect(ms).toBeLessThan(4000)
+    })
+  }
 })

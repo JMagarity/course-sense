@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { candidateOptions, layupSpots, lineBlocked } from './options'
+import { candidateOptions, chipOutAim, clearLineAim, layupSpots, lineBlocked } from './options'
 import { buildBag } from './player'
+import { surfaceAt } from './geometry'
 import type { SimContext } from './shot'
 import type { ClubId, Hole } from './types'
 import {
@@ -53,6 +54,31 @@ describe('candidateOptions', () => {
     const aims = opts.map(o => `${o.aim.x.toFixed(1)},${o.aim.y.toFixed(1)}`)
     expect(aims).toContain('0.0,400.0')
     expect(opts.some(o => Math.abs(Math.abs(o.aim.x) - 12) < 0.5 && Math.abs(o.aim.y - 400) < 0.5)).toBe(true)
+  })
+})
+
+describe('around a blocking hazard', () => {
+  const blockedBall = { pos: { x: 2.5, y: 202.5 }, surface: 'fairway' as const }
+
+  it('clearLineAim finds an aim beside the pin whose line clears the trees, and none on a clear line', () => {
+    const aim = clearLineAim(deepRoughTreesHole, blockedBall.pos)
+    expect(aim).not.toBeNull()
+    expect(lineBlocked(deepRoughTreesHole, blockedBall.pos, aim!)).toBe(false)
+    expect(['water', 'ob']).not.toContain(surfaceAt(deepRoughTreesHole, aim!))
+    expect(clearLineAim(openFairwayHole, blockedBall.pos)).toBeNull()
+  })
+
+  it('candidateOptions from behind the trees includes an aim whose line is not blocked, and a chip-out punch', () => {
+    const ctx = ctxFor(deepRoughTreesHole, 18)
+    expect(lineBlocked(deepRoughTreesHole, blockedBall.pos, deepRoughTreesHole.pin)).toBe(true)
+    const opts = candidateOptions(ctx, blockedBall, null)
+    expect(opts.some(o => o.swing !== 'punch' && !lineBlocked(deepRoughTreesHole, blockedBall.pos, o.aim))).toBe(true)
+    const out = chipOutAim(deepRoughTreesHole, DEEP_ROUGH_TREES_BALL.pos)!
+    expect(out).not.toBeNull()
+    expect(surfaceAt(deepRoughTreesHole, out)).toBe('fairway')
+    expect(lineBlocked(deepRoughTreesHole, DEEP_ROUGH_TREES_BALL.pos, out)).toBe(false)
+    const fromRough = candidateOptions(ctx, DEEP_ROUGH_TREES_BALL, null)
+    expect(fromRough.some(o => o.swing === 'punch' && o.aim.x === out.x && o.aim.y === out.y)).toBe(true)
   })
 })
 

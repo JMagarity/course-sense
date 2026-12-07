@@ -2,7 +2,7 @@
 import type { BallState, Hole, ShotInput, Surface, Swing, Vec2 } from './types'
 import type { ClubSpec } from './player'
 import { allowedSwings, type SimContext } from './shot'
-import { bearing, dist, pointInPolygon, project, surfaceAt } from './geometry'
+import { bearing, dist, lineBlocked, pointInPolygon, project, surfaceAt } from './geometry'
 import type { ValueGrid } from './valueGrid'
 
 // Ruling R3: lineBlocked lives in geometry; re-exported here so options.ts offers it too.
@@ -141,6 +141,83 @@ export function layupSpots(ctx: SimContext, ball: BallState, grid: ValueGrid | n
   return out
 }
 
+/** Lateral search step (yd) for the clear-line aim around a blocking hazard. */
+export const CLEAR_LINE_STEP = 5
+/** Chip-out search rings (yd): the punch range. */
+const CHIP_OUT_RADII = [30, 40, 50, 60, 70, 80, 90, 100]
+const CHIP_OUT_DEG_STEP = 10
+const NOT_SAFE: Surface[] = ['water', 'ob', 'trees', 'deep_rough', 'bunker']
+
+/**
+ * When trees block the line from the ball to the target: the nearest point beside the target
+ * (stepping CLEAR_LINE_STEP yd sideways across the line on both sides; ties go right; up to
+ * the distance to the target, i.e. a 45-degree turn; trees close to a far target need big
+ * offsets) whose line from the ball is not blocked and which is not water or OB.
+ * A shot aimed there travels its own distance along that clear line, i.e. around the hazard.
+ * Null when the line is not blocked or no clear point is found.
+ */
+export function clearLineAim(hole: Hole, from: Vec2, target: Vec2 = hole.pin): Vec2 | null {
+  if (!lineBlocked(hole, from, target)) return null
+  const b = bearing(from, target)
+  const maxOff = Math.max(CLEAR_LINE_STEP, dist(from, target))
+  const at = (sign: number, off: number) => project(target, b + (sign * Math.PI) / 2, off)
+  const ok = (p: Vec2) => !PENALTY.includes(surfaceAt(hole, p)) && !lineBlocked(hole, from, p)
+  // Coarse-to-fine for speed: find the first clear offset in steps of 4 x CLEAR_LINE_STEP on each
+  // side, then the first clear CLEAR_LINE_STEP offset within the coarse step before it.
+  const COARSE = 4 * CLEAR_LINE_STEP
+  let best: { off: number; p: Vec2 } | null = null
+  for (const sign of [1, -1]) {
+    for (let hi = COARSE; hi < maxOff + COARSE; hi += COARSE) {
+      if (best && hi - COARSE >= best.off) break
+      const top = Math.min(hi, maxOff)
+      if (!ok(at(sign, top))) continue
+      let found = { off: top, p: at(sign, top) }
+      for (let off = hi - COARSE + CLEAR_LINE_STEP; off < top; off += CLEAR_LINE_STEP) {
+        const p = at(sign, off)
+        if (ok(p)) { found = { off, p }; break }
+      }
+      if (!best || found.off < best.off) best = found
+      break
+    }
+  }
+  return best?.p ?? null
+}
+
+/**
+ * Chip-out target: on the smallest ring (30-100 yd, the punch range) around the ball that has
+ * a fairway point reachable on a clear line, the one nearest the pin. If no ring has fairway,
+ * the same search accepts any point that is not water, OB, trees, deep rough or bunker.
+ */
+export function chipOutAim(hole: Hole, from: Vec2): Vec2 | null {
+  const accepts: ((s: Surface) => boolean)[] = [s => s === 'fairway', s => !NOT_SAFE.includes(s)]
+  for (const accept of accepts) {
+    for (const r of CHIP_OUT_RADII) {
+      const pts: Vec2[] = []
+      for (let deg = 0; deg < 360; deg += CHIP_OUT_DEG_STEP) {
+        const p = project(from, (deg * Math.PI) / 180, r)
+        if (accept(surfaceAt(hole, p))) pts.push(p)
+      }
+      pts.sort((a, b) => dist(a, hole.pin) - dist(b, hole.pin))
+      const clear = pts.find(p => !lineBlocked(hole, from, p))
+      if (clear) return clear
+    }
+  }
+  return null
+}
+
+/** The club whose punch travels nearest the given distance, among clubs allowed to punch from this lie. */
+export function chipOutClub(
+  ctx: SimContext, ball: BallState, yards: number,
+  swingsOf: (id: ClubSpec['id']) => Swing[] = id => allowedSwings(ctx, ball, id),
+): ClubSpec | null {
+  let best: ClubSpec | null = null
+  for (const c of ctx.bag.clubs) {
+    if (c.id === 'P' || !swingsOf(c.id).includes('punch')) continue
+    if (!best || Math.abs(nominalTotal(c, 'punch') - yards) < Math.abs(nominalTotal(best, 'punch') - yards)) best = c
+  }
+  return best
+}
+
 /**
  * Every option worth grading from `ball` (Task 7 grades these with many samples):
  * each in-bag club (never the putter) and each swing allowedSwings offers whose nominal
@@ -148,7 +225,10 @@ export function layupSpots(ctx: SimContext, ball: BallState, grid: ValueGrid | n
  *   - the pin,
  *   - the green center (on par 4/5 tee shots: the fairway center at that shot's distance),
  *   - the safe side (pin +-12 yd toward the side with less water/OB),
- *   - each layup spot (needs a grid).
+ *   - each layup spot (needs a grid),
+ *   - when trees block the line to the pin: a clear-line aim around them (clearLineAim).
+ * When the line is blocked a chip-out is added too: a punch with the club whose punch distance
+ * best matches the distance to chipOutAim, aimed there (outside the 1.15x range rule).
  * Short-game swings are always in range (their distance is the distance to the aim).
  * If nothing is in range, the shortest club's shortest swing is offered so the list is never
  * empty while the bag holds a full-swing club. The ball must not be on the green.
@@ -161,6 +241,7 @@ export function candidateOptions(ctx: SimContext, ball: BallState, grid: ValueGr
   const center = greenCenter(hole)
   const safe = safeSideAim(hole, ball.pos)
   const layups = layupSpots(ctx, ball, grid)
+  const clear = clearLineAim(hole, ball.pos)
 
   const aimsFor = (club: ClubSpec, swing: Swing): Vec2[] => {
     const aims: Vec2[] = []
@@ -169,6 +250,7 @@ export function candidateOptions(ctx: SimContext, ball: BallState, grid: ValueGr
     else pushAim(aims, center)
     pushAim(aims, safe)
     for (const l of layups) pushAim(aims, l)
+    pushAim(aims, clear)
     return aims
   }
 
@@ -185,6 +267,13 @@ export function candidateOptions(ctx: SimContext, ball: BallState, grid: ValueGr
     const swings = allowedSwings(ctx, ball, shortest.id)
     const swing = swings.includes('1/2') ? '1/2' : swings[swings.length - 1]
     if (swing) for (const aim of aimsFor(shortest, swing)) out.push({ club: shortest.id, swing, aim })
+  }
+  if (clear) {
+    const aim = chipOutAim(hole, ball.pos)
+    const club = aim && chipOutClub(ctx, ball, dist(ball.pos, aim))
+    if (aim && club && !out.some(o => o.club === club.id && o.swing === 'punch' && dist(o.aim, aim) < 1)) {
+      out.push({ club: club.id, swing: 'punch', aim })
+    }
   }
   return out
 }

@@ -137,6 +137,17 @@ export function firstCrossing(
   b: Vec2,
   surface: Surface,
 ): { point: Vec2; depth: number } | null {
+  return crossing(hole, a, b, surface, Infinity)
+}
+
+/** firstCrossing that may stop early, returning a partial depth, once depth exceeds stopDepth. */
+function crossing(
+  hole: Hole,
+  a: Vec2,
+  b: Vec2,
+  surface: Surface,
+  stopDepth: number,
+): { point: Vec2; depth: number } | null {
   // Only areas of `surface` whose bounding box meets the segment's can contain a sample
   // point (the margin covers rounding in the interpolation), so skipping the rest is exact.
   const EPS = 1e-6
@@ -201,12 +212,14 @@ export function firstCrossing(
     }
     if (i > 0) depth += (step * ((inside ? 1 : 0) + (prevInside ? 1 : 0))) / 2
     prevInside = inside
+    if (depth > stopDepth) break
   }
   return entry ? { point: entry, depth } : null
 }
 
 /** True when trees on the line a->b are deeper than 5 yd. */
 export function lineBlocked(hole: Hole, from: Vec2, to: Vec2): boolean {
-  const c = firstCrossing(hole, from, to, 'trees')
+  // Depth only grows along the line, so stopping once it passes 5 yd gives the same answer.
+  const c = crossing(hole, from, to, 'trees', 5)
   return c !== null && c.depth > 5
 }
