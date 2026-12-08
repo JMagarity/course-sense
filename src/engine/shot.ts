@@ -84,6 +84,18 @@ function findClub(bag: BagModel, id: ClubId): ClubSpec | undefined {
   return bag.clubs.find(c => c.id === id)
 }
 
+/**
+ * Expected carry in yards of a swing from a lie. Short-game swings use the distance to the aim
+ * (`aimDist`) clamped to their range; every other swing ignores the aim's distance.
+ */
+export function carryForLie(club: ClubSpec, swing: Swing, surface: Surface, aimDist = 0): number {
+  const short = SHORT_RANGE[swing]
+  if (short) return clamp(aimDist, short[0], short[1])
+  const lie = lieFor(surface, club.id)
+  if (swing === 'punch') return clamp(club.carry * PUNCH_CARRY_FRACTION * lie.dist, ...PUNCH_CARRY_RANGE)
+  return club.carry * (SWING_FRACTION[swing] ?? 1) * lie.dist
+}
+
 export function allowedSwings(ctx: SimContext, from: BallState, club: ClubId): Swing[] {
   if (club === 'P') return []
   if (from.surface === 'bunker' && (club === 'D' || club === '3W')) return []

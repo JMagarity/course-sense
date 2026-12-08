@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { simulateShot, allowedSwings, type SimContext, type ShotResult } from './shot'
+import { simulateShot, allowedSwings, carryForLie, type SimContext, type ShotResult } from './shot'
 import { buildBag } from './player'
 import { makeRng } from './rng'
 import { dist, surfaceAt } from './geometry'
@@ -214,5 +214,18 @@ describe('allowedSwings: no woods punch (Task 7 ruling E)', () => {
       expect(allowedSwings(ctx, { pos: DEEP_ROUGH_TREES_BALL.pos, surface: 'trees' }, id)).not.toContain('punch')
     }
     for (const id of ['4i', '7i', 'PW'] as ClubId[]) expect(allowedSwings(ctx, DEEP_ROUGH_TREES_BALL, id)).toContain('punch')
+  })
+})
+
+describe('carryForLie', () => {
+  const bag = bagFor(10)
+  const c7 = bag.clubs.find(c => c.id === '7i')!
+  it('scales by swing and lie, and clamps short game to its range', () => {
+    expect(carryForLie(c7, 'full', 'fairway')).toBeCloseTo(c7.carry)
+    expect(carryForLie(c7, '3/4', 'fairway')).toBeCloseTo(c7.carry * 0.85)
+    expect(carryForLie(c7, 'full', 'rough')).toBeCloseTo(c7.carry * 0.95)
+    const pw = bag.clubs.find(c => c.id === 'PW')!
+    expect(carryForLie(pw, 'chip', 'fairway', 100)).toBe(30)
+    expect(carryForLie(pw, 'pitch', 'fairway', 2)).toBe(15)
   })
 })

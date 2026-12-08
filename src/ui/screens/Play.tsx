@@ -1,10 +1,187 @@
-// Placeholder: the round screen is built in Task 12.
-export function Play({ onExit }: { onExit: () => void }) {
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { loadCourse } from '../../course/course'
+import { dist } from '../../engine/geometry'
+import { buildBag } from '../../engine/player'
+import { applyShot, type RoundState, type ShotRecord } from '../../engine/round'
+import { allowedSwings, carryForLie, type SimContext } from '../../engine/shot'
+import type { Surface, Vec2 } from '../../engine/types'
+import { loadActiveRound, loadSettings, saveActiveRound } from '../../storage'
+import type { EngineClient } from '../../worker/engineClient'
+import { ClubPicker, type ClubChoice, type ClubOption } from '../components/ClubPicker'
+import { HoleMap } from '../components/HoleMap'
+import { ShotInfo, SURFACE_LABEL } from '../components/ShotInfo'
+
+export type PlayClient = Pick<EngineClient, 'init' | 'loadHole' | 'hit'>
+
+/** Slot for the Task 13 feedback card. `hold` mirrors settings.holdFeedback. */
+export type FeedbackSlotProps = { record: ShotRecord; round: RoundState; hold: boolean }
+
+type Props = {
+  client: PlayClient
+  onExit: () => void
+  /** Run the flight animation (default true); tests switch it off. */
+  animate?: boolean
+  renderFeedback?: (p: FeedbackSlotProps) => ReactNode
+}
+
+const FLIGHT_MS = 1100
+const course = loadCourse()
+
+/** One plain line describing where a shot ended up. */
+export function describeResult(record: ShotRecord, pin: Vec2): string {
+  const { result } = record
+  if (result.events.includes('water')) return 'Into the water: penalty stroke, dropped back on the line.'
+  if (result.events.includes('ob')) return 'Out of bounds: penalty stroke, replay from the same spot.'
+  if (result.putts !== undefined) {
+    return `On the green, ${Math.round(dist(result.end.pos, pin))} yd out, down in ${result.putts} putt${result.putts === 1 ? '' : 's'}.`
+  }
+  const lie = SURFACE_LABEL[result.end.surface as Surface].toLowerCase()
+  return `Finished in the ${lie}, ${Math.round(dist(result.end.pos, pin))} to pin.`
+}
+
+function defaultChoice(options: ClubOption[], toPin: number): ClubChoice | null {
+  if (options.length === 0) return null
+  const best = options.reduce((a, b) => (Math.abs(b.carryForLie - toPin) < Math.abs(a.carryForLie - toPin) ? b : a))
+  return { club: best.club, swing: best.swings[0] }
+}
+
+export function Play({ client, onExit, animate = true, renderFeedback }: Props) {
+  const [round, setRound] = useState<RoundState | null>(() => loadActiveRound())
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [aim, setAim] = useState<Vec2 | null>(null)
+  const [choice, setChoice] = useState<ClubChoice | null>(null)
+  const [last, setLast] = useState<ShotRecord | null>(null)
+  const [flight, setFlight] = useState<Vec2[] | undefined>(undefined)
+  const [attempt, setAttempt] = useState(0)
+  const initRef = useRef<Promise<void> | null>(null)
+  const hold = useMemo(() => loadSettings().holdFeedback, [])
+
+  const finished = round?.finished ?? false
+  const holeIndex = round?.holeIndex ?? 0
+  const profile = round?.profile
+  const seed = round?.seed
+
+  // Resume contract: init with the round's seed, then load the hole the round is on.
+  useEffect(() => {
+    if (!profile || seed === undefined || finished) return
+    let cancelled = false
+    setLoading(true)
+    setError(null)
+    const init = (initRef.current ??= client.init(course, profile, seed))
+    init
+      .then(() => client.loadHole(holeIndex))
+      .then(() => { if (!cancelled) setLoading(false) })
+      .catch((e: unknown) => {
+        initRef.current = null
+        if (!cancelled) setError(e instanceof Error ? e.message : 'The engine failed to load this hole.')
+      })
+    return () => { cancelled = true }
+  }, [client, profile, seed, holeIndex, finished, attempt])
+
+  useEffect(() => {
+    if (!flight || !animate) return
+    const t = setTimeout(() => setFlight(undefined), FLIGHT_MS)
+    return () => clearTimeout(t)
+  }, [flight, animate])
+
+  const hole = course.holes[Math.min(holeIndex, course.holes.length - 1)]
+  const ball = round?.ball
+  const ctx = useMemo<SimContext | null>(
+    () => (profile ? { hole, bag: buildBag(profile), pressure: 1 } : null),
+    [hole, profile],
+  )
+  const options = useMemo<ClubOption[]>(() => {
+    if (!ctx || !ball) return []
+    return ctx.bag.clubs.flatMap(c => {
+      if (c.id === 'P') return []
+      const swings = allowedSwings(ctx, ball, c.id)
+      return swings.length ? [{ club: c.id, swings, carryForLie: carryForLie(c, 'full', ball.surface) }] : []
+    })
+  }, [ctx, ball])
+
+  if (!round || !ctx || !ball) {
+    return (
+      <section>
+        <h1>No round in progress</h1>
+        <button onClick={onExit}>Back</button>
+      </section>
+    )
+  }
+
+  if (round.finished) {
+    // Task 13 replaces this with the round summary.
+    const total = round.scores.reduce<number>((a, s) => a + (s ?? 0), 0)
+    return (
+      <section>
+        <p className="label">{round.courseName}</p>
+        <h1>Round complete</h1>
+        <p>You scored {total}.</p>
+        <button className="primary" onClick={onExit}>Home</button>
+      </section>
+    )
+  }
+
+  const toPin = dist(ball.pos, hole.pin)
+  const valid = choice && options.some(o => o.club === choice.club && o.swings.includes(choice.swing))
+  const sel = valid ? choice : defaultChoice(options, toPin)
+  const selClub = sel ? ctx.bag.clubs.find(c => c.id === sel.club) : undefined
+  const ring = sel && selClub
+    ? carryForLie(selClub, sel.swing, ball.surface, aim ? dist(ball.pos, aim) : 0)
+    : undefined
+
+  async function onHit() {
+    if (!round || !aim || !sel || busy || loading) return
+    const from = round.ball
+    setBusy(true)
+    setError(null)
+    try {
+      const out = await client.hit(from, { club: sel.club, swing: sel.swing, aim }, round.holeStrokes)
+      const record: ShotRecord = {
+        hole: round.holeIndex, from, shot: { club: sel.club, swing: sel.swing, aim },
+        result: out.result, grade: out.grade, category: out.category,
+      }
+      const next = applyShot(round, course, record)
+      saveActiveRound(next)
+      setRound(next)
+      setLast(record)
+      setAim(null)
+      if (animate && next.holeIndex === round.holeIndex) setFlight(out.result.path)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'The shot could not be played.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
-    <section>
-      <h1>Play</h1>
-      <p className="muted">The round screen arrives in the next step.</p>
-      <button onClick={onExit}>Back</button>
+    <section className="play">
+      <div className="play-map">
+        <HoleMap hole={hole} ball={ball} aim={aim} onAim={setAim} flight={flight} carry={ring} />
+      </div>
+      <div className="play-panel stack">
+        <ShotInfo par={hole.par} hole={hole.number} lie={ball.surface} toPin={toPin} stroke={round.holeStrokes + 1} />
+        <hr />
+        {loading && !error && <p className="muted" role="status">Walking to the tee…</p>}
+        {error && (
+          <div className="warnings" role="alert">
+            <p>{error}</p>
+            <button onClick={() => { setAttempt(a => a + 1) }}>Try again</button>
+          </div>
+        )}
+        {sel && (
+          <ClubPicker options={options} value={sel} onChange={setChoice} disabled={busy} />
+        )}
+        <p className="muted aim-hint">{aim ? `Aim ${Math.round(dist(ball.pos, aim))} yd out.` : 'Tap the map to set your aim.'}</p>
+        <button className="primary" disabled={!aim || !sel || busy || loading} onClick={onHit}>Hit</button>
+        {last && (
+          <div className="result">
+            <p className="result-line">{describeResult(last, course.holes[last.hole].pin)}</p>
+            {renderFeedback?.({ record: last, round, hold })}
+          </div>
+        )}
+      </div>
     </section>
   )
 }

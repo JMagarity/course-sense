@@ -1,0 +1,125 @@
+import type { BallState, Hole, Surface, Vec2 } from '../../engine/types'
+import { dist, firstCrossing } from '../../engine/geometry'
+
+/** SVG space is yards with y flipped, so downrange (+y) points up the screen. */
+export type ViewBox = { minX: number; minY: number; w: number; h: number }
+
+const HAZARDS: { surface: Surface; label: string }[] = [
+  { surface: 'water', label: 'water' },
+  { surface: 'bunker', label: 'bunker' },
+  { surface: 'ob', label: 'OB' },
+  { surface: 'trees', label: 'trees' },
+]
+const FILL: Record<Surface, string> = {
+  tee: 'var(--t-tee)', fairway: 'var(--t-fairway)', rough: 'var(--t-rough)', deep_rough: 'var(--t-deep-rough)',
+  bunker: 'var(--t-bunker)', green: 'var(--t-green)', water: 'var(--t-water)', ob: 'var(--t-ob)', trees: 'var(--t-trees)',
+}
+const MARGIN = 35
+const MIN_SPAN = 90
+
+/** Frames the ball and the pin (and the aim, if set) with a margin, never smaller than MIN_SPAN yd. */
+export function frame(ball: Vec2, pin: Vec2, aim: Vec2 | null): ViewBox {
+  const pts = aim ? [ball, pin, aim] : [ball, pin]
+  const xs = pts.map(p => p.x), ys = pts.map(p => p.y)
+  const minX = Math.min(...xs) - MARGIN, maxX = Math.max(...xs) + MARGIN
+  const minY = Math.min(...ys) - MARGIN, maxY = Math.max(...ys) + MARGIN
+  const w = Math.max(MIN_SPAN, maxX - minX), h = Math.max(MIN_SPAN, maxY - minY)
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2
+  return { minX: cx - w / 2, minY: -(cy + h / 2), w, h }
+}
+
+/**
+ * Converts a screen position to yards. In browsers this uses the SVG's own screen transform;
+ * where that is unavailable (jsdom) it falls back to the element rect and the viewBox
+ * (preserveAspectRatio "meet", centred), taking an empty rect as 1 px = 1 svg unit.
+ */
+export function screenToYards(svg: SVGSVGElement, clientX: number, clientY: number, vb: ViewBox): Vec2 {
+  const ctm = typeof svg.getScreenCTM === 'function' ? svg.getScreenCTM() : null
+  if (ctm && typeof svg.createSVGPoint === 'function') {
+    const pt = svg.createSVGPoint()
+    pt.x = clientX
+    pt.y = clientY
+    const q = pt.matrixTransform(ctm.inverse())
+    return { x: q.x, y: -q.y }
+  }
+  const r = svg.getBoundingClientRect()
+  const rw = r.width > 0 ? r.width : vb.w
+  const rh = r.height > 0 ? r.height : vb.h
+  const scale = Math.min(rw / vb.w, rh / vb.h)
+  const offX = (rw - vb.w * scale) / 2
+  const offY = (rh - vb.h * scale) / 2
+  const sx = vb.minX + (clientX - r.left - offX) / scale
+  const sy = vb.minY + (clientY - r.top - offY) / scale
+  return { x: sx, y: -sy }
+}
+
+type Props = {
+  hole: Hole
+  ball: BallState
+  aim: Vec2 | null
+  onAim: (p: Vec2) => void
+  flight?: Vec2[]
+  /** Expected carry of the selected club and swing, drawn as a ring around the ball. */
+  carry?: number
+}
+
+export function HoleMap({ hole, ball, aim, onAim, flight, carry }: Props) {
+  // The frame ignores the aim so the map does not jump under a dragging finger.
+  const vb = frame(ball.pos, hole.pin, null)
+  const sv = (p: Vec2) => `${p.x},${-p.y}`
+  const unit = vb.w / 100 // sizes scale with the framed span
+
+  const handle = (e: { currentTarget: SVGSVGElement; clientX: number; clientY: number }) =>
+    onAim(screenToYards(e.currentTarget, e.clientX, e.clientY, vb))
+
+  const labels = aim
+    ? HAZARDS.flatMap(h => {
+      const c = firstCrossing(hole, ball.pos, aim, h.surface)
+      if (!c) return []
+      const front = dist(ball.pos, c.point)
+      return [{ key: h.surface, at: c.point, text: `${h.label} ${Math.round(front)} · carry ${Math.round(front + c.depth)}` }]
+    })
+    : []
+
+  return (
+    <svg
+      className="holemap"
+      viewBox={`${vb.minX} ${vb.minY} ${vb.w} ${vb.h}`}
+      role="img"
+      aria-label={`Hole ${hole.number}, par ${hole.par}. Tap to aim.`}
+      onClick={handle}
+      onPointerMove={e => { if (e.buttons === 1) handle(e) }}
+    >
+      <rect x={vb.minX - 1000} y={vb.minY - 1000} width={vb.w + 2000} height={vb.h + 2000} fill="var(--t-rough)" />
+      {hole.areas.map((a, i) => (
+        <polygon key={i} points={a.points.map(sv).join(' ')} fill={FILL[a.surface]} />
+      ))}
+      {carry !== undefined && carry > 0 && (
+        <circle className="carry-ring" cx={ball.pos.x} cy={-ball.pos.y} r={carry}
+          fill="none" stroke="var(--ink)" strokeWidth={0.5 * unit} strokeOpacity={0.55} />
+      )}
+      {aim && (
+        <>
+          <line className="aim-line" x1={ball.pos.x} y1={-ball.pos.y} x2={aim.x} y2={-aim.y}
+            stroke="var(--ink)" strokeWidth={0.6 * unit} strokeDasharray={`${2 * unit} ${1.5 * unit}`} />
+          <circle cx={aim.x} cy={-aim.y} r={1.4 * unit} fill="none" stroke="var(--ink)" strokeWidth={0.6 * unit} />
+        </>
+      )}
+      {labels.map(l => (
+        <text key={l.key} className="hazard-label" x={l.at.x + 2 * unit} y={-l.at.y}
+          fontSize={3.2 * unit} fill="var(--ink)" stroke="var(--paper)" strokeWidth={0.8 * unit} paintOrder="stroke">
+          {l.text}
+        </text>
+      ))}
+      {/* pin */}
+      <line x1={hole.pin.x} y1={-hole.pin.y} x2={hole.pin.x} y2={-hole.pin.y - 6 * unit} stroke="var(--ink)" strokeWidth={0.5 * unit} />
+      <polygon points={`${hole.pin.x},${-hole.pin.y - 6 * unit} ${hole.pin.x + 3.5 * unit},${-hole.pin.y - 4.8 * unit} ${hole.pin.x},${-hole.pin.y - 3.6 * unit}`} fill="var(--accent)" />
+      <circle cx={hole.pin.x} cy={-hole.pin.y} r={0.9 * unit} fill="var(--ink)" />
+      {flight && flight.length > 1 && (
+        <polyline className="flight" points={flight.map(sv).join(' ')} pathLength={1}
+          fill="none" stroke="#fff" strokeWidth={1.1 * unit} strokeLinecap="round" />
+      )}
+      <circle className="ball" cx={ball.pos.x} cy={-ball.pos.y} r={1.8 * unit} fill="#fff" stroke="var(--ink)" strokeWidth={0.5 * unit} />
+    </svg>
+  )
+}
