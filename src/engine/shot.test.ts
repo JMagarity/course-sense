@@ -182,3 +182,26 @@ describe('simulateShot: scenarios', () => {
     expect(mean(far.map(r => dist(from.pos, r.carryPoint)))).toBeLessThan(33)
   })
 })
+
+describe('simulateShot: trees are obstacles as well as a lie', () => {
+  // A 140 x 40 yd stand (x -70..70, y 262-302); the ball sits inside it 10 yd from its right edge.
+  const stand: Hole = {
+    ...openFairwayHole,
+    areas: [...openFairwayHole.areas, { surface: 'trees', points: [
+      { x: -70, y: 262 }, { x: 70, y: 262 }, { x: 70, y: 302 }, { x: -70, y: 302 }] }],
+  }
+  const ctx = ctxFor(stand, 18)
+  const from: BallState = { pos: { x: 60, y: 282 }, surface: 'trees' }
+
+  it('from inside a deep stand, a full shot aimed through the stand hits trees at a substantial rate', () => {
+    const rs = sample(ctx, from, { club: '7i', swing: 'full', aim: { x: -200, y: 282 } }, 1000, 5)
+    const hit = rs.filter(r => r.events.includes('trees')).length / rs.length
+    expect(hit).toBeGreaterThan(0.5)
+  })
+
+  it('a shot aimed out the short way (sideways, 10 yd to the edge) mostly does not', () => {
+    const rs = sample(ctx, from, { club: '7i', swing: 'full', aim: { x: 300, y: 282 } }, 1000, 5)
+    const hit = rs.filter(r => r.events.includes('trees')).length / rs.length
+    expect(hit).toBeLessThan(0.1)
+  })
+})

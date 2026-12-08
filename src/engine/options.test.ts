@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { candidateOptions, chipOutAim, clearLineAim, layupSpots, lineBlocked } from './options'
 import { buildBag } from './player'
-import { surfaceAt } from './geometry'
+import { dist, surfaceAt } from './geometry'
 import type { SimContext } from './shot'
 import type { ClubId, Hole } from './types'
 import {
@@ -75,7 +75,8 @@ describe('around a blocking hazard', () => {
     expect(opts.some(o => o.swing !== 'punch' && !lineBlocked(deepRoughTreesHole, blockedBall.pos, o.aim))).toBe(true)
     const out = chipOutAim(deepRoughTreesHole, DEEP_ROUGH_TREES_BALL.pos)!
     expect(out).not.toBeNull()
-    expect(surfaceAt(deepRoughTreesHole, out)).toBe('fairway')
+    // Task 7 ruling C: a safe spot with a clear line onward beats fairway right behind the stand.
+    expect(['water', 'ob', 'trees', 'deep_rough', 'bunker']).not.toContain(surfaceAt(deepRoughTreesHole, out))
     expect(lineBlocked(deepRoughTreesHole, DEEP_ROUGH_TREES_BALL.pos, out)).toBe(false)
     const fromRough = candidateOptions(ctx, DEEP_ROUGH_TREES_BALL, null)
     expect(fromRough.some(o => o.swing === 'punch' && o.aim.x === out.x && o.aim.y === out.y)).toBe(true)
@@ -93,5 +94,26 @@ describe('lineBlocked (options re-export)', () => {
     expect(lineBlocked(deepRoughTreesHole, DEEP_ROUGH_TREES_BALL.pos, deepRoughTreesHole.pin)).toBe(true)
     expect(lineBlocked(openFairwayHole, OPEN_FAIRWAY_BALL.pos, openFairwayHole.pin)).toBe(false)
     expect(lineBlocked(deepRoughTreesHole, { x: 60, y: 235 }, { x: 60, y: 400 })).toBe(false)
+  })
+})
+
+describe('chipOutAim prefers a clear line onward to the pin', () => {
+  it('picks a spot within the punch range whose line to the pin clears the stand, not one right behind it', () => {
+    // A 60 x 40 yd stand (x -30..30, y 262-302) 27 yd in front of a deep-rough ball.
+    const hole: Hole = {
+      ...openFairwayHole,
+      areas: [...openFairwayHole.areas,
+        { surface: 'deep_rough', points: [{ x: -40, y: 215 }, { x: 40, y: 215 }, { x: 40, y: 255 }, { x: -40, y: 255 }] },
+        { surface: 'trees', points: [{ x: -30, y: 262 }, { x: 30, y: 262 }, { x: 30, y: 302 }, { x: -30, y: 302 }] }],
+    }
+    const from = { x: 0, y: 235 }
+    const out = chipOutAim(hole, from)!
+    expect(out).not.toBeNull()
+    const d = dist(from, out)
+    expect(d).toBeGreaterThanOrEqual(30)
+    expect(d).toBeLessThanOrEqual(100)
+    expect(lineBlocked(hole, from, out)).toBe(false)
+    expect(lineBlocked(hole, out, hole.pin)).toBe(false)
+    expect(['water', 'ob', 'trees', 'deep_rough', 'bunker']).not.toContain(surfaceAt(hole, out))
   })
 })

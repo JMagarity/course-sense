@@ -23,7 +23,7 @@ const TROUBLE: Surface[] = ['bunker', 'trees', 'deep_rough']
 /** Nominal carry of a swing with a club (lie ignored). Short-game swings return 0: they are always in range. */
 export function nominalCarry(club: ClubSpec, swing: Swing): number {
   if (SHORT_GAME.includes(swing)) return 0
-  if (swing === 'punch') return Math.min(85, Math.max(30, club.carry * 0.45))
+  if (swing === 'punch') return Math.min(85, Math.max(30, club.carry * 0.6))
   return club.carry * (SWING_FRACTION[swing] ?? 1)
 }
 
@@ -185,12 +185,21 @@ export function clearLineAim(hole: Hole, from: Vec2, target: Vec2 = hole.pin): V
 
 /**
  * Chip-out target: on the smallest ring (30-100 yd, the punch range) around the ball that has
- * a fairway point reachable on a clear line, the one nearest the pin. If no ring has fairway,
- * the same search accepts any point that is not water, OB, trees, deep rough or bunker.
+ * an acceptable point reachable on a clear line, the one nearest the pin. Tiers, in order:
+ *   1. fairway with a clear line onward to the pin,
+ *   2. any safe point (not water, OB, trees, deep rough or bunker) with a clear line onward,
+ *   3. fairway (onward line may still be blocked),
+ *   4. any safe point.
+ * So a spot from which the next shot can go at the green beats one right behind the stand.
  */
 export function chipOutAim(hole: Hole, from: Vec2): Vec2 | null {
-  const accepts: ((s: Surface) => boolean)[] = [s => s === 'fairway', s => !NOT_SAFE.includes(s)]
-  for (const accept of accepts) {
+  const fairway = (s: Surface) => s === 'fairway'
+  const safe = (s: Surface) => !NOT_SAFE.includes(s)
+  const tiers: { accept: (s: Surface) => boolean; onward: boolean }[] = [
+    { accept: fairway, onward: true }, { accept: safe, onward: true },
+    { accept: fairway, onward: false }, { accept: safe, onward: false },
+  ]
+  for (const { accept, onward } of tiers) {
     for (const r of CHIP_OUT_RADII) {
       const pts: Vec2[] = []
       for (let deg = 0; deg < 360; deg += CHIP_OUT_DEG_STEP) {
@@ -198,7 +207,7 @@ export function chipOutAim(hole: Hole, from: Vec2): Vec2 | null {
         if (accept(surfaceAt(hole, p))) pts.push(p)
       }
       pts.sort((a, b) => dist(a, hole.pin) - dist(b, hole.pin))
-      const clear = pts.find(p => !lineBlocked(hole, from, p))
+      const clear = pts.find(p => !lineBlocked(hole, from, p) && (!onward || !lineBlocked(hole, p, hole.pin)))
       if (clear) return clear
     }
   }

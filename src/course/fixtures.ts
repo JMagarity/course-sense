@@ -81,3 +81,15 @@ export const parFiveOverWaterHole: Hole = {
   ],
 }
 export const PAR_FIVE_WATER_BALL: BallState = { pos: { x: 0, y: 300 }, surface: 'fairway' }
+
+/**
+ * Par 4, 400 yd. deepRoughTreesHole with a 140-yd-wide stand (x -70..70, y 262-302): from the deep
+ * rough 165 out there is no realistic way around the trees (the spec's "trees between ball and
+ * green" scenario). Separate from deepRoughTreesHole so the Task 6 around-the-trees tests keep theirs.
+ */
+export const deepRoughForestHole: Hole = {
+  ...deepRoughTreesHole,
+  number: 5,
+  areas: deepRoughTreesHole.areas.map(a => (a.surface === 'trees' ? area('trees', rect(-70, 262, 70, 302)) : a)),
+}
+export const DEEP_ROUGH_FOREST_BALL: BallState = { pos: { x: 0, y: 235 }, surface: 'deep_rough' }

@@ -76,3 +76,15 @@ All values below are from recollection of the published figures, not re-fetched;
   distribution and samplePutts draws from it.
 - Changed in Task 3: puttMakeScale at handicap 0 lowered from 1.25 to 1.05 so scratch gives about 1.06
   putts from 3 ft and about 1.88 from 20 ft (the Task 3 test bands 1.02-1.08 and 1.80-1.95).
+
+## Task 7 changes to shot.ts multipliers (author's judgement, for the spec's deep-rough-behind-trees scenario)
+- `PUNCH_CARRY_FRACTION` 0.45 -> 0.6 (and the matching estimate in options.ts `nominalCarry`). Before,
+  a punch from deep rough (lie distance x0.55 / x0.75) carried only about 46-52 yd and finished inside a
+  40-yd stand 27 yd ahead; a low punch with a mid or long iron realistically runs 60-100 yd. Still
+  clamped to the spec's 30-100 yd total.
+- `TREE_HIT_MULT` mid 0.8 -> 1.0, high 0.6 -> 0.9 (low, used by punches and low-launch clubs, stays 0.4).
+  A full mid/high-trajectory shot through a stand 27+ yd deep is now stopped 90% / 81% of the time
+  (the depth/30 factor is still capped at 0.9), instead of a lofted iron from deep rough clearing a
+  40-yd stand about half the time.
+- New `TREES_ESCAPE_YDS` = 10 (approved code change): from inside trees the tree check starts 10 yd
+  along the flight line, so a ball must escape the stand instead of flying through it for free.

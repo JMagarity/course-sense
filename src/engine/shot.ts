@@ -29,7 +29,7 @@ const SHORT_ROLL_FRACTION: Record<string, number> = { chip: 0.25, pitch: 0.1, lo
 /** Base chunk/skull chance of a short-game shot (my call), before lie, pressure and learning mode. */
 const SHORT_MISHIT_BASE = 0.03
 
-const PUNCH_CARRY_FRACTION = 0.45 // of the club's full carry
+const PUNCH_CARRY_FRACTION = 0.6 // of the club's full carry
 const PUNCH_CARRY_RANGE: [number, number] = [30, 85]
 const PUNCH_MAX_ROLL = 15 // so carry + roll never exceeds 100 yd
 const PUNCH_MIN_TOTAL = 30
@@ -69,7 +69,9 @@ function shortRollFactor(surface: Surface): number {
   return surface === 'green' ? 1 : rollFactor(surface)
 }
 
-const TREE_HIT_MULT = { low: 0.4, mid: 0.8, high: 0.6 } as const
+const TREE_HIT_MULT = { low: 0.4, mid: 1.0, high: 0.9 } as const
+/** From inside trees, the tree check starts this far (yd) along the flight line. */
+const TREES_ESCAPE_YDS = 10
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
@@ -172,9 +174,13 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
   if (isPunch) roll = Math.min(roll, PUNCH_MAX_ROLL)
   let finalPoint = project(carryPoint, angle, roll)
 
-  // 4. trees on the flight path (not when already playing out of trees)
-  if (from.surface !== 'trees') {
-    const crossing = firstCrossing(hole, from.pos, carryPoint, 'trees')
+  // 4. trees on the flight path. Trees are obstacles as well as a lie: from inside a stand the
+  // check starts TREES_ESCAPE_YDS along the flight line (room to find a gap), so the ball has to
+  // escape the stand; going out the short way is nearly free, straight through it is not.
+  const flight = dist(from.pos, carryPoint)
+  const treeStart = from.surface === 'trees' ? Math.min(TREES_ESCAPE_YDS, flight) : 0
+  if (treeStart < flight) {
+    const crossing = firstCrossing(hole, project(from.pos, angle, treeStart), carryPoint, 'trees')
     if (crossing) {
       const pHit = Math.min(0.9, crossing.depth / 30) * TREE_HIT_MULT[launch]
       if (rng.next() < pHit) {
