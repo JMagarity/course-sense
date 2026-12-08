@@ -103,3 +103,25 @@ input[type='text'], input[type='number'] {
 .club.selected, .chip.selected { background: var(--paper-deep); border-color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
 .chip { padding: 0 0.8rem; }
 .result-line { margin: 0; font-family: var(--font-display); }
+
+/* feedback, summary, history, settings */
+.feedback-line { margin: 0 0 0.25rem; }
+.feedback-details { margin-top: 0.5rem; }
+table.options, table.history, table.scorecard { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+table.options th, table.history th, table.scorecard th { text-align: left; padding: 0.35rem 0.4rem; border-bottom: 1px solid var(--ink); }
+table.options td, table.history td, table.scorecard td { padding: 0.3rem 0.4rem; border-bottom: 1px solid var(--rule); }
+table.scorecard tfoot th, table.scorecard tfoot td { border-top: 1px solid var(--ink); font-weight: 600; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+th.num { text-align: right; }
+.plain { list-style: none; margin: 0; padding: 0; }
+.rules > li { border-bottom: 1px solid var(--rule); }
+.row { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: 0.5rem 0; }
+button.worst { width: 100%; text-align: left; border: 0; border-radius: 0; padding: 0.5rem 0; min-height: var(--touch); }
+.summary-score { display: flex; align-items: baseline; gap: 1rem; }
+.big { font-family: var(--font-display); font-size: 3rem; line-height: 1; }
+.sg-row { display: flex; gap: 2rem; flex-wrap: wrap; }
+.snapshot .holemap { cursor: default; height: min(50vh, 420px); }
+.setting { display: flex; gap: 0.9rem; align-items: flex-start; min-height: var(--touch); cursor: pointer; }
+.setting input { width: 1.3rem; height: 1.3rem; margin-top: 0.15rem; accent-color: var(--accent); }
+.setting-name { font-family: var(--font-display); font-size: 1.15rem; display: block; }
+.block { display: block; font-size: 0.9rem; }

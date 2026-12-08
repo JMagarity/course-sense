@@ -2,18 +2,21 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { loadCourse } from '../../course/course'
 import { dist } from '../../engine/geometry'
 import { buildBag } from '../../engine/player'
-import { applyShot, type RoundState, type ShotRecord } from '../../engine/round'
+import { applyShot, MAX_HOLE_STROKES, type RoundState, type ShotRecord } from '../../engine/round'
 import { allowedSwings, carryForLie, type SimContext } from '../../engine/shot'
 import type { Surface, Vec2 } from '../../engine/types'
 import { loadActiveRound, loadSettings, saveActiveRound } from '../../storage'
 import type { EngineClient } from '../../worker/engineClient'
 import { ClubPicker, type ClubChoice, type ClubOption } from '../components/ClubPicker'
 import { HoleMap } from '../components/HoleMap'
+import { FeedbackCard } from '../components/FeedbackCard'
+import { HoleReview } from '../components/HoleReview'
 import { ShotInfo, SURFACE_LABEL } from '../components/ShotInfo'
+import { Summary } from './Summary'
 
 export type PlayClient = Pick<EngineClient, 'init' | 'loadHole' | 'hit'>
 
-/** Slot for the Task 13 feedback card. `hold` mirrors settings.holdFeedback. */
+/** Slot for the decision feedback. `hold` is true while the card is being held back for the end of the hole. */
 export type FeedbackSlotProps = { record: ShotRecord; round: RoundState; hold: boolean }
 
 type Props = {
@@ -28,7 +31,12 @@ const FLIGHT_MS = 1100
 const course = loadCourse()
 
 /** One plain line describing where a shot ended up. */
-export function describeResult(record: ShotRecord, pin: Vec2): string {
+export function describeResult(record: ShotRecord, pin: Vec2, pickedUp = false): string {
+  const line = describeLanding(record, pin)
+  return pickedUp ? `${line} Picked up: the hole stopped at ${MAX_HOLE_STROKES} strokes.` : line
+}
+
+function describeLanding(record: ShotRecord, pin: Vec2): string {
   const { result } = record
   if (result.events.includes('water')) return 'Into the water: penalty stroke, dropped back on the line.'
   if (result.events.includes('ob')) return 'Out of bounds: penalty stroke, replay from the same spot.'
@@ -39,13 +47,19 @@ export function describeResult(record: ShotRecord, pin: Vec2): string {
   return `Finished in the ${lie}, ${Math.round(dist(result.end.pos, pin))} to pin.`
 }
 
+/** Default feedback: the card after each shot, or a note while the hole's feedback is held. */
+function defaultFeedback({ record, hold }: FeedbackSlotProps): ReactNode {
+  if (hold) return <p className="muted">Feedback is held until the end of the hole.</p>
+  return <FeedbackCard grade={record.grade} hole={course.holes[record.hole]} from={record.from.pos} />
+}
+
 function defaultChoice(options: ClubOption[], toPin: number): ClubChoice | null {
   if (options.length === 0) return null
   const best = options.reduce((a, b) => (Math.abs(b.carryForLie - toPin) < Math.abs(a.carryForLie - toPin) ? b : a))
   return { club: best.club, swing: best.swings[0] }
 }
 
-export function Play({ client, onExit, animate = true, renderFeedback }: Props) {
+export function Play({ client, onExit, animate = true, renderFeedback = defaultFeedback }: Props) {
   const [round, setRound] = useState<RoundState | null>(() => loadActiveRound())
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -53,6 +67,8 @@ export function Play({ client, onExit, animate = true, renderFeedback }: Props) 
   const [aim, setAim] = useState<Vec2 | null>(null)
   const [choice, setChoice] = useState<ClubChoice | null>(null)
   const [last, setLast] = useState<ShotRecord | null>(null)
+  /** Cards waiting to be read on the hole-complete screen. */
+  const [review, setReview] = useState<ShotRecord[] | null>(null)
   const [flight, setFlight] = useState<Vec2[] | undefined>(undefined)
   const [attempt, setAttempt] = useState(0)
   const initRef = useRef<Promise<void> | null>(null)
@@ -110,18 +126,14 @@ export function Play({ client, onExit, animate = true, renderFeedback }: Props) 
     )
   }
 
-  if (round.finished) {
-    // Task 13 replaces this with the round summary.
-    const total = round.scores.reduce<number>((a, s) => a + (s ?? 0), 0)
+  if (review) {
     return (
-      <section>
-        <p className="label">{round.courseName}</p>
-        <h1>Round complete</h1>
-        <p>You scored {total}.</p>
-        <button className="primary" onClick={onExit}>Home</button>
-      </section>
+      <HoleReview records={review} round={round} course={course} last={round.finished}
+        renderFeedback={renderFeedback} onDone={() => setReview(null)} />
     )
   }
+
+  if (round.finished) return <Summary round={round} course={course} onDone={onExit} />
 
   const toPin = dist(ball.pos, hole.pin)
   const valid = choice && options.some(o => o.club === choice.club && o.swings.includes(choice.swing))
@@ -147,6 +159,12 @@ export function Play({ client, onExit, animate = true, renderFeedback }: Props) 
       setRound(next)
       setLast(record)
       setAim(null)
+      // Hole over: with held feedback, read every card for the hole now. Without it, the only
+      // card not yet seen is the last shot of the round, which would otherwise skip to the summary.
+      if (next.holeIndex !== round.holeIndex || next.finished) {
+        if (hold) setReview(next.shots.filter(r => r.hole === round.holeIndex))
+        else if (next.finished) setReview([record])
+      }
       if (animate && next.holeIndex === round.holeIndex) setFlight(out.result.path)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'The shot could not be played.')
@@ -177,8 +195,8 @@ export function Play({ client, onExit, animate = true, renderFeedback }: Props) 
         <button className="primary" disabled={!aim || !sel || busy || loading} onClick={onHit}>Hit</button>
         {last && (
           <div className="result">
-            <p className="result-line">{describeResult(last, course.holes[last.hole].pin)}</p>
-            {renderFeedback?.({ record: last, round, hold })}
+            <p className="result-line">{describeResult(last, course.holes[last.hole].pin, round.pickedUp[last.hole])}</p>
+            {(!hold || last.hole === round.holeIndex) && renderFeedback({ record: last, round, hold })}
           </div>
         )}
       </div>

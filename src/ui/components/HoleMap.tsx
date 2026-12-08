@@ -18,8 +18,8 @@ const MARGIN = 35
 const MIN_SPAN = 90
 
 /** Frames the ball and the pin (and the aim, if set) with a margin, never smaller than MIN_SPAN yd. */
-export function frame(ball: Vec2, pin: Vec2, aim: Vec2 | null): ViewBox {
-  const pts = aim ? [ball, pin, aim] : [ball, pin]
+export function frame(ball: Vec2, pin: Vec2, aim: Vec2 | null, extra: Vec2[] = []): ViewBox {
+  const pts = [ball, pin, ...(aim ? [aim] : []), ...extra]
   const xs = pts.map(p => p.x), ys = pts.map(p => p.y)
   const minX = Math.min(...xs) - MARGIN, maxX = Math.max(...xs) + MARGIN
   const minY = Math.min(...ys) - MARGIN, maxY = Math.max(...ys) + MARGIN
@@ -57,20 +57,23 @@ type Props = {
   hole: Hole
   ball: BallState
   aim: Vec2 | null
-  onAim: (p: Vec2) => void
+  /** Omit for a static snapshot: taps do nothing. */
+  onAim?: (p: Vec2) => void
   flight?: Vec2[]
   /** Expected carry of the selected club and swing, drawn as a ring around the ball. */
   carry?: number
+  /** Static review overlay: the aim line actually played and the best play's aim line. */
+  snapshot?: { chosen: Vec2; best: Vec2 }
 }
 
-export function HoleMap({ hole, ball, aim, onAim, flight, carry }: Props) {
+export function HoleMap({ hole, ball, aim, onAim, flight, carry, snapshot }: Props) {
   // The frame ignores the aim so the map does not jump under a dragging finger.
-  const vb = frame(ball.pos, hole.pin, null)
+  const vb = frame(ball.pos, hole.pin, null, snapshot ? [snapshot.chosen, snapshot.best] : [])
   const sv = (p: Vec2) => `${p.x},${-p.y}`
   const unit = vb.w / 100 // sizes scale with the framed span
 
   const handle = (e: { currentTarget: SVGSVGElement; clientX: number; clientY: number }) =>
-    onAim(screenToYards(e.currentTarget, e.clientX, e.clientY, vb))
+    onAim?.(screenToYards(e.currentTarget, e.clientX, e.clientY, vb))
 
   const labels = aim
     ? HAZARDS.flatMap(h => {
@@ -86,7 +89,7 @@ export function HoleMap({ hole, ball, aim, onAim, flight, carry }: Props) {
       className="holemap"
       viewBox={`${vb.minX} ${vb.minY} ${vb.w} ${vb.h}`}
       role="img"
-      aria-label={`Hole ${hole.number}, par ${hole.par}. Tap to aim.`}
+      aria-label={onAim ? `Hole ${hole.number}, par ${hole.par}. Tap to aim.` : `Hole ${hole.number}, par ${hole.par}.`}
       onClick={handle}
       onPointerMove={e => { if (e.buttons === 1) handle(e) }}
     >
@@ -103,6 +106,16 @@ export function HoleMap({ hole, ball, aim, onAim, flight, carry }: Props) {
           <line className="aim-line" x1={ball.pos.x} y1={-ball.pos.y} x2={aim.x} y2={-aim.y}
             stroke="var(--ink)" strokeWidth={0.6 * unit} strokeDasharray={`${2 * unit} ${1.5 * unit}`} />
           <circle cx={aim.x} cy={-aim.y} r={1.4 * unit} fill="none" stroke="var(--ink)" strokeWidth={0.6 * unit} />
+        </>
+      )}
+      {snapshot && (
+        <>
+          <line className="snapshot-best" x1={ball.pos.x} y1={-ball.pos.y} x2={snapshot.best.x} y2={-snapshot.best.y}
+            stroke="var(--accent)" strokeWidth={0.9 * unit} />
+          <circle cx={snapshot.best.x} cy={-snapshot.best.y} r={1.4 * unit} fill="var(--accent)" />
+          <line className="snapshot-chosen" x1={ball.pos.x} y1={-ball.pos.y} x2={snapshot.chosen.x} y2={-snapshot.chosen.y}
+            stroke="var(--ink)" strokeWidth={0.6 * unit} strokeDasharray={`${2 * unit} ${1.5 * unit}`} />
+          <circle cx={snapshot.chosen.x} cy={-snapshot.chosen.y} r={1.4 * unit} fill="none" stroke="var(--ink)" strokeWidth={0.6 * unit} />
         </>
       )}
       {labels.map(l => (

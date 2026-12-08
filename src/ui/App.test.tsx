@@ -23,6 +23,16 @@ describe('App', () => {
   })
 })
 
+describe('App settings', () => {
+  it('Edit bag opens setup', () => {
+    saveProfile({ handicap: 12, carryOverrides: {}, inBag: ['D', '7i', 'P'], mode: 'real' })
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: /settings/i }))
+    fireEvent.click(screen.getByRole('button', { name: /edit bag/i }))
+    expect(screen.getByRole('heading', { name: /your bag/i })).toBeTruthy()
+  })
+})
+
 describe('App rounds', () => {
   const client = { init: vi.fn(async () => {}), loadHole: vi.fn(async (_i: number) => {}), hit: vi.fn() }
   const profile = { handicap: 12, carryOverrides: {}, inBag: ['D', '7i', 'P'] as ClubId[], mode: 'real' as const }

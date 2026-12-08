@@ -29,7 +29,7 @@ export function App({ client }: { client?: PlayClient } = {}) {
     engine.current ??= createEngineClient() // the worker starts only when a round is played
     body = <Play client={engine.current} onExit={home} />
   } else if (view === 'history') body = <History onExit={home} />
-  else if (view === 'settings') body = <Settings onExit={home} />
+  else if (view === 'settings') body = <Settings onExit={home} onEditBag={() => setView('setup')} />
   else body = <Home onGo={go} canResume={loadActiveRound() !== null} />
 
   return (

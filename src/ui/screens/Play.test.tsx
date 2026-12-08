@@ -4,7 +4,7 @@ import { Play, type PlayClient } from './Play'
 import { HoleMap, screenToYards } from '../components/HoleMap'
 import { loadCourse } from '../../course/course'
 import { newRound } from '../../engine/round'
-import { loadActiveRound, saveActiveRound } from '../../storage'
+import { loadActiveRound, loadHistory, saveActiveRound, saveSettings } from '../../storage'
 import type { HitOutcome } from '../../worker/engineClient'
 import type { ShotResult } from '../../engine/shot'
 import type { PlayerProfile } from '../../engine/player'
@@ -114,7 +114,7 @@ describe('Play', () => {
     expect(screen.getByText(/to pin/i, { selector: '.result-line' })).toBeTruthy()
   })
 
-  it('advancing to the next hole loads it, and a finished round shows the placeholder', async () => {
+  it('advancing to the next hole loads it', async () => {
     const hole = course.holes[0]
     const client = fakeClient(outcomeTo(hole.pin.x, hole.pin.y, { putts: 1 }))
     client.hit.mockResolvedValue(outcomeTo(hole.pin.x, hole.pin.y, { putts: 1 }))
@@ -129,5 +129,67 @@ describe('Play', () => {
     saveActiveRound({ ...newRound(course, profile, 1), finished: true })
     render(<Play client={fakeClient()} onExit={() => {}} animate={false} />)
     expect(screen.getByText(/round complete/i)).toBeTruthy()
+  })
+
+  const sinkPutt = (hole: (typeof course.holes)[number]) => outcomeTo(hole.pin.x, hole.pin.y, { putts: 1 })
+
+  it('shows the feedback card after each shot by default', async () => {
+    const { svg } = await ready(fakeClient())
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
+    await waitFor(() => expect(screen.getByText(/^Best play./)).toBeTruthy())
+  })
+
+  it('says Picked up when a hole hits the 10-stroke cap', async () => {
+    const hole = course.holes[0]
+    saveActiveRound({
+      ...newRound(course, profile, 4242), holeStrokes: 9,
+      ball: { pos: { x: hole.tee.x, y: hole.tee.y + 120 }, surface: 'fairway' },
+    })
+    const { svg } = await ready(fakeClient())
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
+    await waitFor(() => expect(screen.getByText(/picked up/i, { selector: '.result-line' })).toBeTruthy())
+    expect(loadActiveRound()!.pickedUp[0]).toBe(true)
+  })
+
+  it('holds feedback until the hole is done, then shows the cards in sequence', async () => {
+    saveSettings({ holdFeedback: true, mode: 'real' })
+    const hole = course.holes[0]
+    const client = fakeClient()
+    client.hit.mockResolvedValueOnce(outcomeTo(0, 250) as never).mockResolvedValueOnce(sinkPutt(hole) as never)
+    const { svg } = await ready(client)
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
+    await waitFor(() => expect(screen.getByTestId('stroke').textContent).toBe('2'))
+    expect(screen.queryByText(/^Best play./)).toBeNull()
+    expect(screen.getByText(/held until the end of the hole/i)).toBeTruthy()
+
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
+    await waitFor(() => expect(screen.getByText(/hole 1 complete/i)).toBeTruthy())
+    expect(screen.getByText('Shot 1 of 2')).toBeTruthy()
+    expect(screen.getByText(/^Best play./)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /next shot/i }))
+    expect(screen.getByText('Shot 2 of 2')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /next hole/i }))
+    expect(screen.getByTestId('stroke').textContent).toBe('1')
+    expect(screen.queryByText(/hole 1 complete/i)).toBeNull()
+  })
+
+  it('finishing the round shows the last card, then the summary, and records history once', async () => {
+    const last = course.holes[17]
+    saveActiveRound({ ...newRound(course, profile, 4242), holeIndex: 17, ball: { pos: last.tee, surface: 'tee' } })
+    const client = fakeClient()
+    client.hit.mockResolvedValue(sinkPutt(last) as never)
+    const { svg } = await ready(client)
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
+    await waitFor(() => expect(screen.getByRole('button', { name: /see summary/i })).toBeTruthy())
+    expect(screen.getByText(/^Best play./)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /see summary/i }))
+    expect(screen.getByText(/round complete/i)).toBeTruthy()
+    expect(loadHistory()).toHaveLength(1)
+    expect(loadActiveRound()).toBeNull()
   })
 })

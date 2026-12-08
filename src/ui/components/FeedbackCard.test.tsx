@@ -1,0 +1,55 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { FeedbackCard } from './FeedbackCard'
+import { OPEN_FAIRWAY_BALL, openFairwayHole as hole } from '../../course/fixtures'
+import type { OptionEval, ShotGrade } from '../../engine/evaluate'
+
+afterEach(cleanup)
+
+const opt = (shot: OptionEval['shot'], value: number, pPenalty = 0, pGreen = 0): OptionEval => ({ shot, value, pPenalty, pGreen })
+const punch = opt({ club: '7i', swing: 'punch', aim: { x: 0, y: 300 } }, 4.6, 0.02, 0)
+const five = opt({ club: '5i', swing: 'full', aim: hole.pin }, 5.3, 0.31, 0.12)
+const eight = opt({ club: '8i', swing: '3/4', aim: { x: 0, y: 330 } }, 4.9, 0.04, 0.2)
+
+const grade = (over: Partial<ShotGrade> = {}): ShotGrade => ({
+  chosen: five, best: punch, top3: [punch, eight, five], decisionCost: 0.7, execution: -0.6, ...over,
+})
+
+const props = { hole, from: OPEN_FAIRWAY_BALL.pos }
+
+describe('FeedbackCard', () => {
+  it('renders the one-line comparison', () => {
+    render(<FeedbackCard grade={grade()} {...props} />)
+    expect(screen.getByText(
+      'Punch out to the fairway: 4.6 avg · Your 5-iron, full, at the pin: 5.3 avg → decision cost 0.7',
+    )).toBeTruthy()
+  })
+
+  it('says Best play when the cost is under 0.05', () => {
+    render(<FeedbackCard grade={grade({ chosen: punch, decisionCost: 0.02 })} {...props} />)
+    expect(screen.getByText('Best play. Punch out to the fairway: 4.6 avg')).toBeTruthy()
+    expect(screen.queryByText(/decision cost/)).toBeNull()
+  })
+
+  it('opens Details with the top 3, Penalty % and Green %, and the execution line', () => {
+    render(<FeedbackCard grade={grade()} {...props} />)
+    expect(screen.queryByText(/Penalty %/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /details/i }))
+    const table = screen.getByRole('table')
+    expect(within(table).getByText('Penalty %')).toBeTruthy()
+    expect(within(table).getByText('Green %')).toBeTruthy()
+    const rows = within(table).getAllByRole('row')
+    expect(rows).toHaveLength(4) // header + 3
+    expect(within(rows[1]).getByText('Punch out to the fairway')).toBeTruthy()
+    expect(within(rows[1]).getByText('2%')).toBeTruthy()
+    expect(within(rows[3]).getByText('31%')).toBeTruthy()
+    expect(within(rows[3]).getByText('12%')).toBeTruthy()
+    expect(screen.getByText('Execution: −0.6 (worse than expected)')).toBeTruthy()
+  })
+
+  it('reports better-than-expected execution with a plus', () => {
+    render(<FeedbackCard grade={grade({ execution: 0.4 })} {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: /details/i }))
+    expect(screen.getByText('Execution: +0.4 (better than expected)')).toBeTruthy()
+  })
+})
