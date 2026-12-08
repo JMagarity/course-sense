@@ -88,3 +88,10 @@ All values below are from recollection of the published figures, not re-fetched;
   40-yd stand about half the time.
 - New `TREES_ESCAPE_YDS` = 10 (approved code change): from inside trees the tree check starts 10 yd
   along the flight line, so a ball must escape the stand instead of flying through it for free.
+
+## Task 7 fix round 1 (ruling F): tree-hit model
+- Before: P(hit) = min(0.9, depth / 30) x TREE_HIT_MULT[launch], with mult low 0.4 / mid 1.0 / high 0.9.
+  A low punch through a 40-yd stand cleared 64% of the time, as if the stand were a single row.
+- After: P(hit) = min(0.97, TREE_HIT_MULT[launch] x (1 - exp(-depth / 12))), with mult low 0.75 / mid 1.0
+  / high 0.9 (each yard of canopy is another chance to clip a branch). 10 yd of trees: hit about 0.42
+  low / 0.57 mid; 40 yd: about 0.72 low / 0.96 mid. On a hit the ball still stops near the entry point.

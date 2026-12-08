@@ -83,7 +83,8 @@ describe('gradeShot', () => {
     for (let k = 0; k < N; k++) {
       const chosen = opts[Math.floor(pick.next() * opts.length)]
       const result = simulateShot(octx, oball, chosen, makeRng(1000 + k))
-      const g = gradeShot(octx, ogrid, oball, chosen, result, makeRng(5000 + k), 24)
+      // Every 10th shot uses n = 120 (> SCREEN_SAMPLES) so the two-stage search path is covered too.
+      const g = gradeShot(octx, ogrid, oball, chosen, result, makeRng(5000 + k), k % 10 === 0 ? 120 : 24)
       lhs += g.execution - g.decisionCost
       rhs += g.best.value - (1 + result.penalty + valueAt(ogrid, octx, result.end))
     }

@@ -71,7 +71,10 @@ function shortRollFactor(surface: Surface): number {
   return surface === 'green' ? 1 : rollFactor(surface)
 }
 
-const TREE_HIT_MULT = { low: 0.4, mid: 1.0, high: 0.9 } as const
+/** Tree-hit chance: launch multiplier x (1 - exp(-depth / TREE_DEPTH_SCALE)), capped at TREE_HIT_CAP. */
+const TREE_HIT_MULT = { low: 0.75, mid: 1.0, high: 0.9 } as const
+const TREE_DEPTH_SCALE = 12
+const TREE_HIT_CAP = 0.97
 /** From inside trees, the tree check starts this far (yd) along the flight line. */
 const TREES_ESCAPE_YDS = 10
 
@@ -185,7 +188,8 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
   if (treeStart < flight) {
     const crossing = firstCrossing(hole, project(from.pos, angle, treeStart), carryPoint, 'trees')
     if (crossing) {
-      const pHit = Math.min(0.9, crossing.depth / 30) * TREE_HIT_MULT[launch]
+      // Each yard of canopy is another chance to clip a branch: a deep stand is not a single row.
+      const pHit = Math.min(TREE_HIT_CAP, TREE_HIT_MULT[launch] * (1 - Math.exp(-crossing.depth / TREE_DEPTH_SCALE)))
       if (rng.next() < pHit) {
         events.push('trees')
         const along = Math.min(dist(from.pos, carryPoint), dist(from.pos, crossing.point) + 10 * rng.next())

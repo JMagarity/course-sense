@@ -20,9 +20,9 @@ export type ShotGrade = {
 }
 
 /** Samples per candidate in the screening stage. */
-export const SCREEN_SAMPLES = 48
-/** Candidates with the lowest screening means that are re-evaluated with the full sample count. */
-export const FINALISTS = 8
+export const SCREEN_SAMPLES = 96
+/** Most candidates re-evaluated with the full sample count (see searchBest). */
+export const FINALISTS = 16
 
 /**
  * Expected strokes to hole out when playing `shot` from `ball`:
@@ -51,28 +51,47 @@ export function evaluateOption(
 const seedFrom = (rng: Rng) => Math.floor(rng.next() * 4294967296) >>> 0
 
 /**
- * Two-stage search over candidateOptions (performance budget, ruling R4):
- *  1. Screen every candidate with min(n, SCREEN_SAMPLES) samples, all on the same stream
- *     (common random numbers: makeRng(screenSeed) afresh for each option).
- *  2. Re-evaluate the FINALISTS lowest with the full n samples on a FRESH common stream
- *     (finalSeed). Screening draws are not reused in the final means, which would favour
- *     high-variance options that got lucky in screening.
- * Returns the finalists sorted by value (best first) and the final seed, so the chosen shot can be
- * evaluated on the same draws. Both seeds are drawn from `rng` in a fixed order, so bestOption and
- * gradeShot called with equally seeded rngs see the same candidates on the same draws.
+ * The two stream seeds a search draws from `rng`, in this fixed order: screening, then final.
+ * Exported so tests can replay the final stream (e.g. an exhaustive full-n search on the same draws).
  */
-function searchBest(ctx: SimContext, grid: ValueGrid, ball: BallState, rng: Rng, n: number) {
+export function searchSeeds(rng: Rng): { screenSeed: number; finalSeed: number } {
   const screenSeed = seedFrom(rng)
   const finalSeed = seedFrom(rng)
+  return { screenSeed, finalSeed }
+}
+
+/**
+ * Two-stage search over candidateOptions (performance budget, ruling R4; coverage, ruling G):
+ *  1. Screen every candidate with min(n, SCREEN_SAMPLES) samples, all on the same stream
+ *     (common random numbers: makeRng(screenSeed) afresh for each option).
+ *  2. Finalists: the best-screened aim of each (club, swing) group, lowest screened value first,
+ *     capped at FINALISTS; if there are fewer groups, the next-best screened candidates fill up to
+ *     FINALISTS. They are re-evaluated with the full n samples on a FRESH common stream (finalSeed).
+ *     Screening draws are not reused in the final means, which would favour high-variance options
+ *     that got lucky in screening.
+ * Returns the finalists sorted by value (best first) and the final seed, so the chosen shot can be
+ * evaluated on the same draws. bestOption and gradeShot called with equally seeded rngs see the
+ * same candidates on the same draws.
+ */
+function searchBest(ctx: SimContext, grid: ValueGrid, ball: BallState, rng: Rng, n: number) {
+  const { screenSeed, finalSeed } = searchSeeds(rng)
   const candidates = candidateOptions(ctx, ball, grid)
   const screen = Math.min(n, SCREEN_SAMPLES)
   let finalists = candidates
   if (candidates.length > FINALISTS && screen < n) {
-    finalists = candidates
+    const screened = candidates
       .map(shot => ({ shot, v: evaluateOption(ctx, grid, ball, shot, screen, makeRng(screenSeed)).value }))
       .sort((a, b) => a.v - b.v)
-      .slice(0, FINALISTS)
-      .map(x => x.shot)
+    const groupBest = new Map<string, ShotInput>()
+    for (const { shot } of screened) {
+      const key = `${shot.club}|${shot.swing}`
+      if (!groupBest.has(key)) groupBest.set(key, shot) // screened is sorted, so the first is the best
+    }
+    finalists = [...groupBest.values()].slice(0, FINALISTS)
+    for (const { shot } of screened) {
+      if (finalists.length >= FINALISTS) break
+      if (!finalists.includes(shot)) finalists.push(shot)
+    }
   }
   const evals = finalists
     .map(shot => evaluateOption(ctx, grid, ball, shot, n, makeRng(finalSeed)))

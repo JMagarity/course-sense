@@ -1,15 +1,15 @@
 // Spec "Validation" scenarios: the grading must never call an obviously bad play the best one.
 import { describe, it, expect } from 'vitest'
-import { bestOption, evaluateOption, gradeShot } from './evaluate'
-import { buildValueGrid } from './valueGrid'
-import { candidateOptions } from './options'
+import { bestOption, evaluateOption, gradeShot, searchSeeds, type OptionEval } from './evaluate'
+import { buildValueGrid, type ValueGrid } from './valueGrid'
+import { candidateOptions, lineBlocked } from './options'
 import { buildBag } from './player'
 import { simulateShot, type SimContext } from './shot'
 import { makeRng } from './rng'
 import { dist } from './geometry'
-import type { ClubId, Hole, ShotInput } from './types'
+import type { BallState, ClubId, Hole, ShotInput } from './types'
 import {
-  deepRoughForestHole, DEEP_ROUGH_FOREST_BALL, openFairwayHole, OPEN_FAIRWAY_BALL,
+  deepRoughTreesHole, DEEP_ROUGH_TREES_BALL, openFairwayHole, OPEN_FAIRWAY_BALL,
   tightObTeeHole, TIGHT_OB_TEE_BALL, parFiveOverWaterHole, PAR_FIVE_WATER_BALL,
 } from '../course/fixtures'
 
@@ -20,17 +20,32 @@ const N = 400
 const fmt = (e: { shot: { club: string; swing: string; aim: { x: number; y: number } }; value: number; pPenalty: number; pGreen: number }) =>
   `${e.shot.club} ${e.shot.swing} -> (${e.shot.aim.x.toFixed(0)}, ${e.shot.aim.y.toFixed(0)}) ${e.value.toFixed(3)} pPen ${e.pPenalty.toFixed(2)} pGreen ${e.pGreen.toFixed(2)}`
 
+/**
+ * Search coverage (ruling G): the two-stage best is within 0.03 of an exhaustive search that gives
+ * every candidate the full N samples on the same final stream the two-stage search used.
+ */
+function expectNearExhaustive(ctx: SimContext, grid: ValueGrid, ball: BallState, best: OptionEval): void {
+  const { finalSeed } = searchSeeds(makeRng(1)) // bestOption was called with makeRng(1)
+  const all = candidateOptions(ctx, ball, grid).map(o => evaluateOption(ctx, grid, ball, o, N, makeRng(finalSeed)).value)
+  const exhaustive = Math.min(...all)
+  console.log(`  two-stage ${best.value.toFixed(3)} vs exhaustive ${exhaustive.toFixed(3)} over ${all.length} candidates`)
+  expect(best.value - exhaustive).toBeLessThanOrEqual(0.03)
+}
+
 describe('scenarios', () => {
   it('18 handicap, deep rough 165 out behind trees: best is a punch; driver at the pin is among the worst', () => {
-    const ctx = ctxFor(deepRoughForestHole, 18)
+    const ctx = ctxFor(deepRoughTreesHole, 18)
     const grid = buildValueGrid(ctx, { seed: 1 })
-    const ball = DEEP_ROUGH_FOREST_BALL
+    const ball = DEEP_ROUGH_TREES_BALL
     const best = bestOption(ctx, grid, ball, makeRng(1), N)
     console.log('deep rough best:', fmt(best))
+    expectNearExhaustive(ctx, grid, ball, best)
     expect(best.shot.swing).toBe('punch')
+    // Ruling F: a chip-out to a clear spot, not a punch through the stand.
+    expect(lineBlocked(deepRoughTreesHole, ball.pos, best.shot.aim)).toBe(false)
 
-    // Task 7 ruling D: "driver among the worst" = decision cost >= 0.5, >= best punch + 0.3, and within 0.2 of the worst full swing at the pin.
-    const pin = deepRoughForestHole.pin
+    // Task 7 ruling D (clarified: "best punch", not every punch, since punches into the stand are themselves bad plays): "driver among the worst" = decision cost >= 0.5, >= best punch + 0.3, and within 0.2 of the worst full swing at the pin.
+    const pin = deepRoughTreesHole.pin
     const driver = { club: 'D' as ClubId, swing: 'full' as const, aim: pin }
     const grade = gradeShot(ctx, grid, ball, driver, simulateShot(ctx, ball, driver, makeRng(3)), makeRng(1), N)
     const seed = 77 // common random numbers for the comparisons below
@@ -50,6 +65,7 @@ describe('scenarios', () => {
     const grid = buildValueGrid(ctx, { seed: 1 })
     const best = bestOption(ctx, grid, OPEN_FAIRWAY_BALL, makeRng(1), N)
     console.log('open fairway best:', fmt(best))
+    expectNearExhaustive(ctx, grid, OPEN_FAIRWAY_BALL, best)
     expect(dist(best.shot.aim, openFairwayHole.pin)).toBeLessThanOrEqual(15)
     expect(best.shot.swing).toBe('full')
     const carry = ctx.bag.clubs.find(c => c.id === best.shot.club)!.carry
@@ -61,6 +77,7 @@ describe('scenarios', () => {
     const grid = buildValueGrid(ctx, { seed: 1 })
     const best = bestOption(ctx, grid, TIGHT_OB_TEE_BALL, makeRng(1), N)
     console.log('tight OB tee best:', fmt(best))
+    expectNearExhaustive(ctx, grid, TIGHT_OB_TEE_BALL, best)
     expect(best.shot.club).not.toBe('D')
   }, 60_000)
 
@@ -69,6 +86,7 @@ describe('scenarios', () => {
     const grid = buildValueGrid(ctx, { seed: 1 })
     const best = bestOption(ctx, grid, PAR_FIVE_WATER_BALL, makeRng(1), N)
     console.log('par 5 water, 5 hcp best:', fmt(best))
+    expectNearExhaustive(ctx, grid, PAR_FIVE_WATER_BALL, best)
     expect(best.pGreen).toBeGreaterThanOrEqual(0.2)
   }, 60_000)
 
@@ -77,6 +95,7 @@ describe('scenarios', () => {
     const grid = buildValueGrid(ctx, { seed: 1 })
     const best = bestOption(ctx, grid, PAR_FIVE_WATER_BALL, makeRng(1), N)
     console.log('par 5 water, 25 hcp best:', fmt(best))
+    expectNearExhaustive(ctx, grid, PAR_FIVE_WATER_BALL, best)
     expect(best.pGreen).toBeLessThan(0.2)
   }, 60_000)
 })
