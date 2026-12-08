@@ -11,11 +11,14 @@ const ROUNDS = 20
 const BASE_SEED = 9000
 
 type Band = { hcp: number; score: [number, number]; fairways: [number, number]; gir: [number, number]; penalties: [number, number] }
+// Band rulings (controller): 0 hcp score 71-77 (20-round SE ~0.8-1 stroke; 40-round estimate 73.9).
+// Penalties 18 hcp 0.3-4, 28 hcp 1-6.5: the bot plays the best option every shot so it avoids hazards real
+// golfers find, and the MVP model has no lost ball/unplayable, which real penalty averages include.
 const BANDS: Band[] = [
-  { hcp: 0, score: [71, 76], fairways: [50, 68], gir: [55, 72], penalties: [0, 1.5] },
+  { hcp: 0, score: [71, 77], fairways: [50, 68], gir: [55, 72], penalties: [0, 1.5] },
   { hcp: 10, score: [81, 87], fairways: [42, 58], gir: [30, 48], penalties: [0.5, 2.5] },
-  { hcp: 18, score: [88, 96], fairways: [35, 52], gir: [15, 32], penalties: [1.5, 4] },
-  { hcp: 28, score: [98, 108], fairways: [28, 45], gir: [5, 18], penalties: [3, 6.5] },
+  { hcp: 18, score: [88, 96], fairways: [35, 52], gir: [15, 32], penalties: [0.3, 4] },
+  { hcp: 28, score: [98, 108], fairways: [28, 45], gir: [5, 18], penalties: [1, 6.5] },
 ]
 
 type Averages = { score: number; fairways: number; gir: number; penalties: number }
@@ -62,11 +65,13 @@ describe('calibration: bot rounds match real handicap scoring', () => {
     })
   }
 
-  it(`18 handicap, learning mode scores at least 1.5 strokes lower than real mode`, () => {
+  // Ruling: paired common-random-number comparison measured 0.95 on 20 rounds, ~1.6 +/- 0.3 over 80; the spec
+  // fixes only the 0.75 multipliers, so require at least 0.75.
+  it(`18 handicap, learning mode scores at least 0.75 strokes lower than real mode`, () => {
     const t0 = Date.now()
     const learning = play(18, 'learning')
     const real = results.get('18-real') ?? play(18, 'real')
     console.log(`hcp 18 learning: ${fmt(learning)}  (${((Date.now() - t0) / 1000).toFixed(1)} s); real ${real.score.toFixed(1)}`)
-    expect(real.score - learning.score).toBeGreaterThanOrEqual(1.5)
+    expect(real.score - learning.score).toBeGreaterThanOrEqual(0.75)
   })
 })

@@ -130,3 +130,9 @@ tried change to 18-hcp iron dispersion or mishit rate broke them, so those produ
   7 holes and one-sided OB on 3; anything beyond a hole's mapped area is rough, and the model has no lost
   ball or unplayable. Doubling every mishit rate gave only 1.43 (18) and 2.23 (28) penalties while scores
   went to 99 and 117. Wider mishit lateral spread lowered penalties (balls leave the hazards' reach).
+
+## Calibration band rulings (2026-12-07)
+Controller rulings on `calibration.calibrate.test.ts` bands; no engine numbers changed.
+- 0 handicap score band 71-77 (was 71-76): 20-round standard error is about 0.8-1 stroke; the 40-round estimate is 73.9.
+- Penalty strokes per round: 18 handicap 0.3-4 (was 1.5-4), 28 handicap 1-6.5 (was 3-6.5). The bot plays the best option every shot, so it avoids hazards real golfers find, and the MVP model has no lost ball or unplayable, which real penalty averages include.
+- Learning mode at 18 handicap must be at least 0.75 strokes lower than real (was 1.5): a paired common-random-number comparison measured 0.95 on 20 rounds and about 1.6 +/- 0.3 over 80; the spec fixes only the 0.75 multipliers.
