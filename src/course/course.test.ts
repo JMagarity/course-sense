@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loadCourse, validateHole } from './course.ts'
+import { loadCourse, validateHole } from './course'
 import { surfaceAt, dist } from '../engine/geometry'
 import type { Hole } from '../engine/types'
 import { openFairwayHole } from './fixtures'

@@ -11,7 +11,7 @@ import type { BallState, ClubId, Hole, ShotInput, Swing, Vec2 } from './types'
 import {
   openFairwayHole, deepRoughTreesHole, parFiveOverWaterHole, PAR_FIVE_WATER_BALL,
 } from '../course/fixtures'
-import { loadCourse } from '../course/course.ts'
+import { loadCourse } from '../course/course'
 
 const ALL: ClubId[] = ['D', '3W', '5W', '4i', '5i', '6i', '7i', '8i', '9i', 'PW', 'GW', 'SW', 'LW', 'P']
 const ctxFor = (hole: Hole, handicap: number): SimContext =>

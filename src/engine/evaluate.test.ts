@@ -7,7 +7,7 @@ import { simulateShot, type SimContext } from './shot'
 import { makeRng } from './rng'
 import type { BallState, ClubId, Hole } from './types'
 import { openFairwayHole, OPEN_FAIRWAY_BALL, deepRoughTreesHole, DEEP_ROUGH_TREES_BALL } from '../course/fixtures'
-import { loadCourse } from '../course/course.ts'
+import { loadCourse } from '../course/course'
 
 const ALL: ClubId[] = ['D', '3W', '5W', '4i', '5i', '6i', '7i', '8i', '9i', 'PW', 'GW', 'SW', 'LW', 'P']
 const ctxFor = (hole: Hole, handicap: number): SimContext =>

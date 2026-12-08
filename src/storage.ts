@@ -1,0 +1,78 @@
+import type { PlayerProfile } from './engine/player'
+import type { RoundState, RoundSummary, ShotRecord } from './engine/round'
+import type { Mode } from './engine/types'
+
+export type Settings = { holdFeedback: boolean; mode: Mode }
+export type RoundSummaryRecord = RoundSummary & {
+  id: string
+  date: string
+  courseName: string
+  handicap: number
+  worstSnapshots: ShotRecord[]
+}
+
+const KEYS = {
+  profile: 'cs.profile.v1',
+  settings: 'cs.settings.v1',
+  activeRound: 'cs.activeRound.v1',
+  history: 'cs.history.v1',
+} as const
+
+export const DEFAULT_SETTINGS: Settings = { holdFeedback: false, mode: 'real' }
+
+/** Parsed JSON for a key, or undefined when missing, unreadable or corrupt. */
+function read(key: string): unknown {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw === null ? undefined : JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+}
+
+function write(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value))
+  } catch {
+    // Storage full or blocked (private mode): the app still plays, it just won't persist.
+  }
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+export function loadProfile(): PlayerProfile | null {
+  const v = read(KEYS.profile)
+  return isObj(v) && typeof v.handicap === 'number' && Array.isArray(v.inBag) && isObj(v.carryOverrides)
+    ? (v as unknown as PlayerProfile) : null
+}
+export function saveProfile(p: PlayerProfile): void { write(KEYS.profile, p) }
+
+export function loadSettings(): Settings {
+  const v = read(KEYS.settings)
+  if (!isObj(v)) return { ...DEFAULT_SETTINGS }
+  return {
+    holdFeedback: typeof v.holdFeedback === 'boolean' ? v.holdFeedback : DEFAULT_SETTINGS.holdFeedback,
+    mode: v.mode === 'real' || v.mode === 'learning' ? v.mode : DEFAULT_SETTINGS.mode,
+  }
+}
+export function saveSettings(s: Settings): void { write(KEYS.settings, s) }
+
+export function loadActiveRound(): RoundState | null {
+  const v = read(KEYS.activeRound)
+  return isObj(v) && typeof v.holeIndex === 'number' && typeof v.holeStrokes === 'number' && isObj(v.ball)
+    && Array.isArray(v.shots) && typeof v.seed === 'number'
+    ? (v as unknown as RoundState) : null
+}
+export function saveActiveRound(r: RoundState | null): void {
+  if (r === null) {
+    try { localStorage.removeItem(KEYS.activeRound) } catch { /* ignore */ }
+  } else write(KEYS.activeRound, r)
+}
+
+export function loadHistory(): RoundSummaryRecord[] {
+  const v = read(KEYS.history)
+  return Array.isArray(v) ? (v as RoundSummaryRecord[]) : []
+}
+export function appendHistory(rec: RoundSummaryRecord): void {
+  write(KEYS.history, [...loadHistory(), rec])
+}

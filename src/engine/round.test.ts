@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loadCourse } from '../course/course.ts'
+import { loadCourse } from '../course/course'
 import type { BallState, Hole, Mode } from './types'
 import type { PlayerProfile } from './player'
 import type { ShotResult } from './shot'

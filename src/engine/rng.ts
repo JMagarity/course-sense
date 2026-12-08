@@ -26,3 +26,22 @@ export function makeRng(seed: number): Rng {
   }
   return { next, normal }
 }
+
+/**
+ * Seed of the rng for one shot: a 32-bit mix of the round seed, the hole and the stroke count.
+ * Every shot draws from its own stream, so two bots playing the same seed (e.g. real and learning
+ * mode) see the same draws shot for shot: a mishit roll u < p (real) vs u < 0.75 p (learning)
+ * on the same u. That common-random-numbers coupling keeps the mode comparison from being
+ * swamped by round-to-round noise.
+ */
+export function shotSeed(seed: number, hole: number, stroke: number): number {
+  let h = (seed ^ 0x9e3779b9) >>> 0
+  for (const k of [hole, stroke]) {
+    h = Math.imul(h ^ k, 0x85ebca6b) >>> 0
+    h = (h ^ (h >>> 13)) >>> 0
+    h = Math.imul(h, 0xc2b2ae35) >>> 0
+    h = (h ^ (h >>> 16)) >>> 0
+  }
+  return h
+}
+

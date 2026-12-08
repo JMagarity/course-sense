@@ -8,7 +8,7 @@ import { buildValueGrid, valueAt, type ValueGrid } from './valueGrid'
 import { bestOption, type ShotGrade } from './evaluate'
 import { applyShot, categorize, newRound, summarize, type RoundSummary } from './round'
 import { lineBlocked } from './geometry'
-import { makeRng } from './rng'
+import { makeRng, shotSeed } from './rng'
 
 export type BotRound = {
   summary: RoundSummary
@@ -26,24 +26,6 @@ export type BotRound = {
 export const BOT_SAMPLES = 150
 /** Seed of the value grid for hole k is GRID_SEED + k: grids are fixed per (hole, bag). */
 export const GRID_SEED = 4242
-
-/**
- * Seed of the rng for one shot: a 32-bit mix of the round seed, the hole and the stroke count.
- * Every shot draws from its own stream, so two bots playing the same seed (e.g. real and learning
- * mode) see the same draws shot for shot: a mishit roll u < p (real) vs u < 0.75 p (learning)
- * on the same u. That common-random-numbers coupling keeps the mode comparison from being
- * swamped by round-to-round noise.
- */
-export function shotSeed(seed: number, hole: number, stroke: number): number {
-  let h = (seed ^ 0x9e3779b9) >>> 0
-  for (const k of [hole, stroke]) {
-    h = Math.imul(h ^ k, 0x85ebca6b) >>> 0
-    h = (h ^ (h >>> 13)) >>> 0
-    h = Math.imul(h, 0xc2b2ae35) >>> 0
-    h = (h ^ (h >>> 16)) >>> 0
-  }
-  return h
-}
 
 /**
  * One value grid per hole for this profile's bag. Grids depend only on (hole, bag), so a caller

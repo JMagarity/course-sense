@@ -1,6 +1,6 @@
 import type { Course, Hole, Vec2 } from '../engine/types'
 import { dist, surfaceAt } from '../engine/geometry'
-import courseJson from './course.json'
+import courseJson from './harrowgate.json'
 
 export const FEATURE_TAGS = [
   'forced_carry_water', 'dogleg', 'reachable_par5_water', 'ob_tee_shot', 'short_par4', 'trees',

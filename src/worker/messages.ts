@@ -1,0 +1,18 @@
+import type { BallState, Course, ShotInput } from '../engine/types'
+import type { PlayerProfile } from '../engine/player'
+import type { ShotResult } from '../engine/shot'
+import type { ShotGrade } from '../engine/evaluate'
+import type { Category } from '../engine/round'
+
+/** Requests carry a reqId; the worker echoes it on the reply so the client can match promises. */
+export type WorkerIn =
+  | { type: 'init'; reqId: number; course: Course; profile: PlayerProfile; seed: number }
+  | { type: 'loadHole'; reqId: number; holeIndex: number }
+  /** `stroke` = strokes already taken on the hole; seeds the shot's rng so a resumed round replays. */
+  | { type: 'hit'; reqId: number; ball: BallState; shot: ShotInput; stroke?: number }
+
+export type WorkerOut =
+  | { type: 'ready'; reqId: number }
+  | { type: 'holeReady'; reqId: number; holeIndex: number; ms: number }
+  | { type: 'hitResult'; reqId: number; result: ShotResult; grade: ShotGrade; category: Category }
+  | { type: 'error'; reqId?: number; message: string }
