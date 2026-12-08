@@ -37,6 +37,8 @@ const PUNCH_MAX_TOTAL = 100
 
 const LONG_CLUBS: ClubId[] = ['D', '3W', '5W', '4i', '5i']
 const WEDGES: ClubId[] = ['PW', 'GW', 'SW', 'LW']
+/** Woods are never offered a punch ("driver, punch out" is not advice to show a golfer). */
+export const NO_PUNCH_CLUBS: ClubId[] = ['D', '3W', '5W']
 const SHORT_GAME_RADIUS = 50
 
 type Lie = { dist: number; distSd: number; latSd: number; mishit: number }
@@ -84,9 +86,10 @@ export function allowedSwings(ctx: SimContext, from: BallState, club: ClubId): S
   if (from.surface === 'bunker' && (club === 'D' || club === '3W')) return []
   const swings: Swing[] = ['full', '3/4', '1/2']
   if (
+    !NO_PUNCH_CLUBS.includes(club) && (
     from.surface === 'deep_rough' ||
     from.surface === 'trees' ||
-    lineBlocked(ctx.hole, from.pos, ctx.hole.pin)
+    lineBlocked(ctx.hole, from.pos, ctx.hole.pin))
   ) {
     swings.push('punch')
   }

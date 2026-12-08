@@ -205,3 +205,14 @@ describe('simulateShot: trees are obstacles as well as a lie', () => {
     expect(hit).toBeLessThan(0.1)
   })
 })
+
+describe('allowedSwings: no woods punch (Task 7 ruling E)', () => {
+  it('D, 3W and 5W are never offered a punch; irons and wedges still are', () => {
+    const ctx = ctxFor(deepRoughTreesHole, 18)
+    for (const id of ['D', '3W', '5W'] as ClubId[]) {
+      expect(allowedSwings(ctx, DEEP_ROUGH_TREES_BALL, id)).not.toContain('punch')
+      expect(allowedSwings(ctx, { pos: DEEP_ROUGH_TREES_BALL.pos, surface: 'trees' }, id)).not.toContain('punch')
+    }
+    for (const id of ['4i', '7i', 'PW'] as ClubId[]) expect(allowedSwings(ctx, DEEP_ROUGH_TREES_BALL, id)).toContain('punch')
+  })
+})

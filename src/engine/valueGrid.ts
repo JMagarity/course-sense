@@ -3,7 +3,7 @@
 // between it and the green (trees on the line, water to carry, OB nearby).
 import type { BallState, ClubId, ShotInput, Surface, Swing, Vec2 } from './types'
 import type { ClubSpec } from './player'
-import { allowedSwings, simulateShot, type SimContext } from './shot'
+import { allowedSwings, NO_PUNCH_CLUBS, simulateShot, type SimContext } from './shot'
 import { dist, lineBlocked, surfaceAt } from './geometry'
 import { makeRng, type Rng } from './rng'
 import { seedE } from './data/baseline'
@@ -86,7 +86,7 @@ function streamSeed(seed: number, iter: number, cell: number, stage: number): nu
  * draws mirrored (u -> 1 - u, z -> -z), e.g. a push right is paired with a pull left. Draws past
  * the recorded ones come fresh from the base stream. Halves the noise from symmetric spread.
  */
-class AntitheticRng implements Rng {
+export class AntitheticRng implements Rng {
   private uniforms: number[] = []
   private normals: number[] = []
   private mirror = false
@@ -184,9 +184,9 @@ export function planCell(ctx: SimContext, ball: BallState, inPlay: boolean, cent
   // Drop shots allowedSwings does not offer from this lie.
   const legal = shots.filter(s => swingsOf(s.club.id).includes(s.swing))
   // Punch: the longest-punching club that may punch from this lie (from sand that is not the D).
-  // Whether a punch is offered does not depend on the club (beyond sand barring D/3W), so one
-  // allowedSwings call on a club sand allows answers it; then the clubs are tried longest first.
-  const probe = clubs.find(fullOk)
+  // Whether a punch is offered does not depend on the club (beyond sand barring D/3W and woods never
+  // punching), so one allowedSwings call on a punch-capable club answers it; then longest first.
+  const probe = clubs.find(c => fullOk(c) && !NO_PUNCH_CLUBS.includes(c.id))
   const punchOffered = probe !== undefined && swingsOf(probe.id).includes('punch')
   if (punchOffered) {
     const byPunch = [...clubs].sort((x, y) => nominalTotal(y, 'punch') - nominalTotal(x, 'punch'))
