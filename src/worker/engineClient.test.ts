@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as valueGrid from '../engine/valueGrid'
+vi.mock('../engine/valueGrid', async orig => {
+  const m = await orig<typeof import('../engine/valueGrid')>()
+  return { ...m, buildValueGrid: vi.fn(m.buildValueGrid) }
+})
 import { EngineClient } from './engineClient'
 import { handleMessage } from './engine.worker'
 import type { WorkerOut } from './messages'
@@ -51,6 +56,14 @@ describe('EngineClient with an in-process worker', () => {
     expect(c.result.end).not.toEqual(a.result.end)
   })
 
+  it('categorizes a re-tee shot after OB (stroke 2, from the tee) as tee, not approach', async () => {
+    const client = new EngineClient(fakeWorker() as unknown as Worker)
+    await client.init(course, profile, 1)
+    await client.loadHole(0)
+    const r = await client.hit({ pos: { x: 0, y: 0 }, surface: 'tee' }, { club: 'D', swing: 'full', aim: { x: 0, y: 250 } }, 2)
+    expect(r.category).toBe('tee')
+  })
+
   it('categorizes the first shot of a par 4 as tee', async () => {
     const client = new EngineClient(fakeWorker() as unknown as Worker)
     await client.init(course, profile, 1)
@@ -66,19 +79,34 @@ describe('EngineClient with an in-process worker', () => {
     await expect(client.loadHole(5)).rejects.toThrow()
   })
 
-  it('does not block hit on next-hole prebuild, and reuses the prebuilt grid', async () => {
+  it('starts the next hole prebuild only after the first hit of a hole is answered, then reuses the grid', () => {
     vi.useFakeTimers()
+    const build = vi.mocked(valueGrid.buildValueGrid)
     const two: Course = { name: 'Two', holes: [openFairwayHole, { ...openFairwayHole, number: 2 }] }
     const posts: WorkerOut[] = []
-    handleMessage({ type: 'init', reqId: 1, course: two, profile, seed: 3 }, m => posts.push(m))
-    handleMessage({ type: 'loadHole', reqId: 2, holeIndex: 0 }, m => posts.push(m))
+    const builtAtPost: number[] = []
+    const post = (m: WorkerOut) => { posts.push(m); builtAtPost.push(build.mock.calls.length) }
+    build.mockClear()
+    handleMessage({ type: 'init', reqId: 1, course: two, profile, seed: 3 }, post)
+    handleMessage({ type: 'loadHole', reqId: 2, holeIndex: 0 }, post)
     expect(posts.map(p => p.type)).toEqual(['ready', 'holeReady'])
-    // a hit is answered before the timer for the prebuild fires
-    handleMessage({ type: 'hit', reqId: 3, ball: OPEN_FAIRWAY_BALL, shot, stroke: 1 }, m => posts.push(m))
-    expect(posts[posts.length - 1].type).toBe('hitResult')
+    // Nothing is prebuilt while the player is on the tee, however long we wait.
     vi.runAllTimers()
-    handleMessage({ type: 'loadHole', reqId: 4, holeIndex: 1 }, m => posts.push(m))
+    expect(build).toHaveBeenCalledTimes(1)
+    // The first hit is answered with only the current hole's grid built...
+    handleMessage({ type: 'hit', reqId: 3, ball: OPEN_FAIRWAY_BALL, shot, stroke: 0 }, post)
+    expect(posts[posts.length - 1].type).toBe('hitResult')
+    expect(builtAtPost[builtAtPost.length - 1]).toBe(1)
+    expect(build).toHaveBeenCalledTimes(1)
+    // ...and only then is the next hole's grid built.
+    vi.runAllTimers()
+    expect(build).toHaveBeenCalledTimes(2)
+    // A second hit does not trigger another prebuild, and loading the next hole reuses the grid.
+    handleMessage({ type: 'hit', reqId: 4, ball: OPEN_FAIRWAY_BALL, shot, stroke: 1 }, post)
+    vi.runAllTimers()
+    handleMessage({ type: 'loadHole', reqId: 5, holeIndex: 1 }, post)
     expect(posts[posts.length - 1]).toMatchObject({ type: 'holeReady', holeIndex: 1 })
+    expect(build).toHaveBeenCalledTimes(2)
   })
 })
 

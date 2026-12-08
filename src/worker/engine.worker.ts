@@ -16,6 +16,8 @@ type State = {
   seed: number
   holeIndex: number
   grids: Map<number, ValueGrid>
+  /** Hole index whose next-hole prebuild is still waiting for that hole's first shot to be answered. */
+  prebuildFor: number | null
 }
 
 let state: State | null = null
@@ -37,7 +39,7 @@ export function handleMessage(msg: WorkerIn, post: (m: WorkerOut) => void): void
       case 'init': {
         state = {
           course: msg.course, profile: msg.profile, bag: buildBag(msg.profile),
-          seed: msg.seed, holeIndex: -1, grids: new Map(),
+          seed: msg.seed, holeIndex: -1, grids: new Map(), prebuildFor: null,
         }
         post({ type: 'ready', reqId: msg.reqId })
         return
@@ -54,10 +56,9 @@ export function handleMessage(msg: WorkerIn, post: (m: WorkerOut) => void): void
         s.holeIndex = i
         for (const k of [...s.grids.keys()]) if (k < i) s.grids.delete(k)
         post({ type: 'holeReady', reqId: msg.reqId, holeIndex: i, ms: Date.now() - t0 })
-        // Prebuild the next hole after the reply, off the current turn so `hit` is never blocked behind it.
-        if (i + 1 < s.course.holes.length && !s.grids.has(i + 1)) {
-          setTimeout(() => { if (state === s) gridFor(s, i + 1) }, 0)
-        }
+        // The next hole's grid is built only after this hole's first shot has been answered (see 'hit'):
+        // the build is synchronous (about 2 s on a phone), so starting it here would block that shot.
+        s.prebuildFor = i
         return
       }
       case 'hit': {
@@ -70,8 +71,18 @@ export function handleMessage(msg: WorkerIn, post: (m: WorkerOut) => void): void
         const rng = makeRng(shotSeed(s.seed, hole.number, stroke))
         const result = simulateShot(ctx, msg.ball, msg.shot, rng)
         const grade = gradeShot(ctx, grid, msg.ball, msg.shot, result, rng)
-        const category = categorize(hole, msg.ball, lineBlocked(hole, msg.ball.pos, hole.pin), stroke === 0)
+        const category = categorize(hole, msg.ball, lineBlocked(hole, msg.ball.pos, hole.pin), msg.ball.surface === 'tee')
         post({ type: 'hitResult', reqId: msg.reqId, result, grade, category })
+        // The player is now reading feedback and aiming the next shot: use that time to prebuild the next
+        // hole, off the current turn. The build still blocks the worker thread while it runs, so a hit
+        // that arrives mid-build waits for it; starting only after the first answer keeps it off the first shot.
+        if (s.prebuildFor === s.holeIndex) {
+          const next = s.holeIndex + 1
+          s.prebuildFor = null
+          if (next < s.course.holes.length && !s.grids.has(next)) {
+            setTimeout(() => { if (state === s) gridFor(s, next) }, 0)
+          }
+        }
         return
       }
     }

@@ -1,7 +1,7 @@
 import type { BallState, ClubId, Hole, ShotInput, Surface, Swing, Vec2 } from './types'
 import type { BagModel, ClubSpec } from './player'
 import type { Rng } from './rng'
-import { bearing, dist, firstCrossing, lineBlocked, project, surfaceAt } from './geometry'
+import { bearing, dist, firstCrossing, lineBlocked, pointInPolygon, project, surfaceAt } from './geometry'
 import { samplePutts } from './putting'
 
 export type SimContext = { hole: Hole; bag: BagModel; pressure: number }
@@ -247,9 +247,14 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
   return result
 }
 
-/** Last point on the flight line before the water, stepped 1 yd back so it is outside the water area. */
-function waterDrop(hole: Hole, from: Vec2, ballEnd: Vec2): BallState {
-  const entry = firstCrossing(hole, from, ballEnd, 'water')?.point ?? from
+/**
+ * Drop point for a ball that finished in water: the flight line's entry into the pond it finished in
+ * (not an earlier pond it carried over), stepped 1 yd back so it is outside the water area.
+ */
+export function waterDrop(hole: Hole, from: Vec2, ballEnd: Vec2): BallState {
+  const finishPonds = hole.areas.filter(a => a.surface === 'water' && pointInPolygon(ballEnd, a.points))
+  const scope: Hole = finishPonds.length > 0 ? { ...hole, areas: finishPonds } : hole
+  const entry = firstCrossing(scope, from, ballEnd, 'water')?.point ?? from
   const total = dist(from, entry)
   let back = 1
   let pos = entry

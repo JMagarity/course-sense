@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { simulateShot, allowedSwings, carryForLie, type SimContext, type ShotResult } from './shot'
+import { simulateShot, allowedSwings, carryForLie, waterDrop, type SimContext, type ShotResult } from './shot'
 import { buildBag } from './player'
 import { makeRng } from './rng'
 import { dist, surfaceAt } from './geometry'
@@ -155,6 +155,28 @@ describe('simulateShot: scenarios', () => {
       expect(r.end.surface).not.toBe('water')
       expect(r.end.pos.y).toBeLessThan(445)
     }
+  })
+
+  it('water drop: with two ponds on the line, drops before the pond the ball finished in', () => {
+    const rectPts = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [
+      { x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 },
+    ]
+    const twoPonds: Hole = {
+      ...parFiveOverWaterHole,
+      areas: [
+        ...parFiveOverWaterHole.areas.filter(a => a.surface !== 'water'),
+        { surface: 'water', points: rectPts(-50, 150, 50, 170) },
+        { surface: 'water', points: rectPts(-50, 300, 50, 330) },
+      ],
+    }
+    const from: Vec2 = { x: 0, y: 100 }
+    const second = waterDrop(twoPonds, from, { x: 0, y: 315 }) // carried over the first pond, finished in the second
+    expect(second.pos.y).toBeGreaterThan(290)
+    expect(second.pos.y).toBeLessThan(300)
+    expect(surfaceAt(twoPonds, second.pos)).not.toBe('water')
+    const first = waterDrop(twoPonds, from, { x: 0, y: 160 }) // finished in the first pond
+    expect(first.pos.y).toBeGreaterThan(140)
+    expect(first.pos.y).toBeLessThan(150)
   })
 
   it('a ball finishing on the green gets putts sampled and holed_out_putts', () => {

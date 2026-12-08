@@ -56,7 +56,8 @@ export function botRound(course: Course, profile: PlayerProfile, seed: number, g
     const grid = g[holeIndex]
     const ctx: SimContext = { hole, bag, pressure: 1 }
     const from: BallState = state.ball
-    const isFirst = state.holeStrokes === 0
+    // A tee shot is any shot played from the tee, so a re-tee after OB still counts as one.
+    const isFirst = from.surface === 'tee'
     const strokesBefore = state.holeStrokes
 
     const rng = makeRng(shotSeed(seed, hole.number, strokesBefore))
