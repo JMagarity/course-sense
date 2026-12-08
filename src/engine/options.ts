@@ -235,7 +235,9 @@ export function chipOutClub(
  *   - the green center (on par 4/5 tee shots: the fairway center at that shot's distance),
  *   - the safe side (pin +-12 yd toward the side with less water/OB),
  *   - each layup spot (needs a grid),
- *   - when trees block the line to the pin: a clear-line aim around them (clearLineAim).
+ *   - when trees block the line to the pin: a clear-line aim around them (clearLineAim), and
+ *     (full, partial and punch swings) the escape aim: chipOutAim, a safe spot on a clear line,
+ *     sideways or backwards if need be, for stands too wide to aim around (Task 7 ruling H).
  * When the line is blocked a chip-out is added too: a punch with the club whose punch distance
  * best matches the distance to chipOutAim, aimed there (outside the 1.15x range rule).
  * Short-game swings are always in range (their distance is the distance to the aim).
@@ -251,6 +253,7 @@ export function candidateOptions(ctx: SimContext, ball: BallState, grid: ValueGr
   const safe = safeSideAim(hole, ball.pos)
   const layups = layupSpots(ctx, ball, grid)
   const clear = clearLineAim(hole, ball.pos)
+  const escape = lineBlocked(hole, ball.pos, hole.pin) ? chipOutAim(hole, ball.pos) : null
 
   const aimsFor = (club: ClubSpec, swing: Swing): Vec2[] => {
     const aims: Vec2[] = []
@@ -260,6 +263,7 @@ export function candidateOptions(ctx: SimContext, ball: BallState, grid: ValueGr
     pushAim(aims, safe)
     for (const l of layups) pushAim(aims, l)
     pushAim(aims, clear)
+    if (!SHORT_GAME.includes(swing)) pushAim(aims, escape)
     return aims
   }
 
@@ -277,10 +281,10 @@ export function candidateOptions(ctx: SimContext, ball: BallState, grid: ValueGr
     const swing = swings.includes('1/2') ? '1/2' : swings[swings.length - 1]
     if (swing) for (const aim of aimsFor(shortest, swing)) out.push({ club: shortest.id, swing, aim })
   }
-  if (clear) {
-    const aim = chipOutAim(hole, ball.pos)
-    const club = aim && chipOutClub(ctx, ball, dist(ball.pos, aim))
-    if (aim && club && !out.some(o => o.club === club.id && o.swing === 'punch' && dist(o.aim, aim) < 1)) {
+  if (escape) {
+    const aim = escape
+    const club = chipOutClub(ctx, ball, dist(ball.pos, aim))
+    if (club && !out.some(o => o.club === club.id && o.swing === 'punch' && dist(o.aim, aim) < 1)) {
       out.push({ club: club.id, swing: 'punch', aim })
     }
   }

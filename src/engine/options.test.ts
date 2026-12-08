@@ -5,7 +5,7 @@ import { dist, surfaceAt } from './geometry'
 import type { SimContext } from './shot'
 import type { ClubId, Hole } from './types'
 import {
-  openFairwayHole, OPEN_FAIRWAY_BALL, deepRoughTreesHole, DEEP_ROUGH_TREES_BALL,
+  openFairwayHole, OPEN_FAIRWAY_BALL, deepRoughTreesHole, DEEP_ROUGH_TREES_BALL, deepRoughForestHole, DEEP_ROUGH_FOREST_BALL,
   parFiveOverWaterHole, PAR_FIVE_WATER_BALL, tightObTeeHole, TIGHT_OB_TEE_BALL,
 } from '../course/fixtures'
 
@@ -115,5 +115,20 @@ describe('chipOutAim prefers a clear line onward to the pin', () => {
     expect(lineBlocked(hole, from, out)).toBe(false)
     expect(lineBlocked(hole, out, hole.pin)).toBe(false)
     expect(['water', 'ob', 'trees', 'deep_rough', 'bunker']).not.toContain(surfaceAt(hole, out))
+  })
+})
+
+describe('escape aims (Task 7 ruling H)', () => {
+  it('behind a stand too wide to aim around, full swings and a punch are offered toward the chip-out spot (clear line)', () => {
+    const ctx = ctxFor(deepRoughForestHole, 18)
+    const ball = DEEP_ROUGH_FOREST_BALL
+    expect(clearLineAim(deepRoughForestHole, ball.pos)).toBeNull()
+    const out = chipOutAim(deepRoughForestHole, ball.pos)!
+    expect(out).not.toBeNull()
+    expect(lineBlocked(deepRoughForestHole, ball.pos, out)).toBe(false)
+    const opts = candidateOptions(ctx, ball, null)
+    const toOut = opts.filter(o => dist(o.aim, out) < 1)
+    expect(toOut.some(o => o.swing === 'full')).toBe(true)
+    expect(toOut.some(o => o.swing === 'punch')).toBe(true)
   })
 })

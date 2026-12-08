@@ -1,15 +1,15 @@
 // Spec "Validation" scenarios: the grading must never call an obviously bad play the best one.
 import { describe, it, expect } from 'vitest'
 import { bestOption, evaluateOption, gradeShot, searchSeeds, type OptionEval } from './evaluate'
-import { buildValueGrid, type ValueGrid } from './valueGrid'
+import { buildValueGrid, valueAt, type ValueGrid } from './valueGrid'
 import { candidateOptions, lineBlocked } from './options'
 import { buildBag } from './player'
 import { simulateShot, type SimContext } from './shot'
 import { makeRng } from './rng'
-import { dist } from './geometry'
+import { dist, surfaceAt } from './geometry'
 import type { BallState, ClubId, Hole, ShotInput } from './types'
 import {
-  deepRoughTreesHole, DEEP_ROUGH_TREES_BALL, openFairwayHole, OPEN_FAIRWAY_BALL,
+  deepRoughTreesHole, DEEP_ROUGH_TREES_BALL, deepRoughForestHole, DEEP_ROUGH_FOREST_BALL, openFairwayHole, OPEN_FAIRWAY_BALL,
   tightObTeeHole, TIGHT_OB_TEE_BALL, parFiveOverWaterHole, PAR_FIVE_WATER_BALL,
 } from '../course/fixtures'
 
@@ -98,4 +98,35 @@ describe('scenarios', () => {
     expectNearExhaustive(ctx, grid, PAR_FIVE_WATER_BALL, best)
     expect(best.pGreen).toBeLessThan(0.2)
   }, 60_000)
+
+  describe('18 handicap in deep rough behind a 140-yd-wide forest (ruling H)', () => {
+    const ctx = ctxFor(deepRoughForestHole, 18)
+    const grid = buildValueGrid(ctx, { seed: 1 })
+    const ball = DEEP_ROUGH_FOREST_BALL
+
+    it('the best play comes to rest outside the trees at least 60% of the time', () => {
+      const best = bestOption(ctx, grid, ball, makeRng(1), N)
+      const rng = makeRng(31)
+      const counts: Record<string, number> = {}
+      for (let k = 0; k < N; k++) {
+        const s = simulateShot(ctx, ball, best.shot, rng).end.surface
+        counts[s] = (counts[s] ?? 0) + 1
+      }
+      const out = 1 - (counts.trees ?? 0) / N
+      console.log('forest best:', fmt(best), 'rest surfaces', JSON.stringify(counts))
+      expect(out).toBeGreaterThanOrEqual(0.6)
+    }, 60_000)
+
+    it('tree cells just inside the front edge are not cheaper than the deep rough directly in front (+0.05)', () => {
+      for (const x of [-30, -15, 0, 15, 30]) {
+        const tree = { x, y: 265 }, rough = { x, y: 252.5 }
+        expect(surfaceAt(deepRoughForestHole, tree)).toBe('trees')
+        expect(surfaceAt(deepRoughForestHole, rough)).toBe('deep_rough')
+        const vt = valueAt(grid, ctx, { pos: tree, surface: 'trees' })
+        const vr = valueAt(grid, ctx, { pos: rough, surface: 'deep_rough' })
+        console.log(`forest cells x=${x}: trees ${vt.toFixed(3)} vs deep rough ${vr.toFixed(3)}`)
+        expect(vt).toBeGreaterThanOrEqual(vr - 0.05)
+      }
+    })
+  })
 })

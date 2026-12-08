@@ -95,3 +95,5 @@ All values below are from recollection of the published figures, not re-fetched;
 - After: P(hit) = min(0.97, TREE_HIT_MULT[launch] x (1 - exp(-depth / 12))), with mult low 0.75 / mid 1.0
   / high 0.9 (each yard of canopy is another chance to clip a branch). 10 yd of trees: hit about 0.42
   low / 0.57 mid; 40 yd: about 0.72 low / 0.96 mid. On a hit the ball still stops near the entry point.
+- Task 7 fix round 2 (ruling H): `TREES_ESCAPE_YDS` 10 -> 3 (just clears the ball's own lie), so a
+  ball just inside a stand is no longer cheaper than the deep rough in front of it.

@@ -197,6 +197,8 @@ export function planCell(ctx: SimContext, ball: BallState, inPlay: boolean, cent
   // short chip-out (see candidateOptions).
   const blocked = punchOffered && lineBlocked(hole, ball.pos, hole.pin)
   const clear = blocked && inPlay ? clearLineAim(hole, ball.pos) : null
+  // Escape aim (Task 7 ruling H): a safe spot on a clear line, for stands too wide to aim around.
+  const escape = blocked && inPlay ? chipOutAim(hole, ball.pos) : null
 
   const chosen = inPlay ? legal : legal.filter((s, i) => i === 0 || s.swing === 'punch')
   const options: ShotInput[] = []
@@ -220,12 +222,14 @@ export function planCell(ctx: SimContext, ball: BallState, inPlay: boolean, cent
       push(s.club, s.swing, hole.pin)
       push(s.club, s.swing, fairwayCenterAt(hole, ball.pos, s.total))
     }
-    if (clear && s.swing !== 'chip' && s.swing !== 'pitch' && s.swing !== 'lob') push(s.club, s.swing, clear)
+    if (s.swing !== 'chip' && s.swing !== 'pitch' && s.swing !== 'lob') {
+      push(s.club, s.swing, clear)
+      push(s.club, s.swing, escape)
+    }
   }
-  if (blocked && inPlay) {
-    const aim = chipOutAim(hole, ball.pos)
-    const club = aim && chipOutClub(ctx, ball, dist(ball.pos, aim), swingsOf)
-    if (aim && club) push(club, 'punch', aim)
+  if (escape) {
+    const club = chipOutClub(ctx, ball, dist(ball.pos, escape), swingsOf)
+    if (club) push(club, 'punch', escape)
   }
   return { options, inPlay }
 }

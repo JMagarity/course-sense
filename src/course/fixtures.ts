@@ -81,3 +81,15 @@ export const parFiveOverWaterHole: Hole = {
   ],
 }
 export const PAR_FIVE_WATER_BALL: BallState = { pos: { x: 0, y: 300 }, surface: 'fairway' }
+
+/**
+ * Par 4, 400 yd. deepRoughTreesHole with a 140-yd-wide stand (x -70..70, y 262-302): from the deep
+ * rough 165 out no punch can reach a spot with a clear line to the green, so the right play is to get
+ * out of trouble, never into the stand.
+ */
+export const deepRoughForestHole: Hole = {
+  ...deepRoughTreesHole,
+  number: 5,
+  areas: deepRoughTreesHole.areas.map(a => (a.surface === 'trees' ? area('trees', rect(-70, 262, 70, 302)) : a)),
+}
+export const DEEP_ROUGH_FOREST_BALL: BallState = { pos: { x: 0, y: 235 }, surface: 'deep_rough' }

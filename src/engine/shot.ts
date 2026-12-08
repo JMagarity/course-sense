@@ -75,8 +75,8 @@ function shortRollFactor(surface: Surface): number {
 const TREE_HIT_MULT = { low: 0.75, mid: 1.0, high: 0.9 } as const
 const TREE_DEPTH_SCALE = 12
 const TREE_HIT_CAP = 0.97
-/** From inside trees, the tree check starts this far (yd) along the flight line. */
-const TREES_ESCAPE_YDS = 10
+/** From inside trees, the tree check starts this far (yd) along the flight line: just clears the ball's own lie. */
+const TREES_ESCAPE_YDS = 3
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
@@ -181,7 +181,7 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
   let finalPoint = project(carryPoint, angle, roll)
 
   // 4. trees on the flight path. Trees are obstacles as well as a lie: from inside a stand the
-  // check starts TREES_ESCAPE_YDS along the flight line (room to find a gap), so the ball has to
+  // check starts TREES_ESCAPE_YDS along the flight line (just clears the ball's own lie), so the ball has to
   // escape the stand; going out the short way is nearly free, straight through it is not.
   const flight = dist(from.pos, carryPoint)
   const treeStart = from.surface === 'trees' ? Math.min(TREES_ESCAPE_YDS, flight) : 0
