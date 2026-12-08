@@ -1,0 +1,121 @@
+// Option evaluation and decision grading: how the chosen play compares with the best available
+// play, in expected strokes to hole out.
+import type { BallState, ShotInput } from './types'
+import { simulateShot, type ShotResult, type SimContext } from './shot'
+import { makeRng, type Rng } from './rng'
+import { AntitheticRng, valueAt, type ValueGrid } from './valueGrid'
+import { candidateOptions } from './options'
+
+export type OptionEval = { shot: ShotInput; value: number; pPenalty: number; pGreen: number }
+
+export type ShotGrade = {
+  chosen: OptionEval
+  best: OptionEval
+  /** Best three plays by value, best first. */
+  top3: OptionEval[]
+  /** max(0, chosen.value - best.value): strokes lost to the choice of play. */
+  decisionCost: number
+  /** chosen.value - (1 + penalty + valueAt(end)): strokes gained by how the shot came off. */
+  execution: number
+}
+
+/** Samples per candidate in the screening stage. */
+export const SCREEN_SAMPLES = 48
+/** Candidates with the lowest screening means that are re-evaluated with the full sample count. */
+export const FINALISTS = 8
+
+/**
+ * Expected strokes to hole out when playing `shot` from `ball`:
+ *   value = 1 + mean over n samples of (penalty + valueAt(end))
+ * A ball that comes to rest on the green is valued with expectedPutts at its rest point (valueAt
+ * does this), not the sampled putt count, for lower variance. Samples come in antithetic pairs
+ * (see AntitheticRng) drawn from `rng`. pPenalty / pGreen: share of samples with a penalty stroke /
+ * finishing on the green.
+ */
+export function evaluateOption(
+  ctx: SimContext, grid: ValueGrid, ball: BallState, shot: ShotInput, n: number, rng: Rng,
+): OptionEval {
+  const count = Math.max(1, Math.floor(n))
+  const anti = new AntitheticRng(rng)
+  let sum = 0, pen = 0, green = 0
+  for (let k = 0; k < count; k++) {
+    anti.startSample(k)
+    const r = simulateShot(ctx, ball, shot, anti)
+    sum += r.penalty + valueAt(grid, ctx, r.end)
+    if (r.penalty > 0) pen++
+    if (r.end.surface === 'green') green++
+  }
+  return { shot, value: 1 + sum / count, pPenalty: pen / count, pGreen: green / count }
+}
+
+const seedFrom = (rng: Rng) => Math.floor(rng.next() * 4294967296) >>> 0
+
+/**
+ * Two-stage search over candidateOptions (performance budget, ruling R4):
+ *  1. Screen every candidate with min(n, SCREEN_SAMPLES) samples, all on the same stream
+ *     (common random numbers: makeRng(screenSeed) afresh for each option).
+ *  2. Re-evaluate the FINALISTS lowest with the full n samples on a FRESH common stream
+ *     (finalSeed). Screening draws are not reused in the final means, which would favour
+ *     high-variance options that got lucky in screening.
+ * Returns the finalists sorted by value (best first) and the final seed, so the chosen shot can be
+ * evaluated on the same draws. Both seeds are drawn from `rng` in a fixed order, so bestOption and
+ * gradeShot called with equally seeded rngs see the same candidates on the same draws.
+ */
+function searchBest(ctx: SimContext, grid: ValueGrid, ball: BallState, rng: Rng, n: number) {
+  const screenSeed = seedFrom(rng)
+  const finalSeed = seedFrom(rng)
+  const candidates = candidateOptions(ctx, ball, grid)
+  const screen = Math.min(n, SCREEN_SAMPLES)
+  let finalists = candidates
+  if (candidates.length > FINALISTS && screen < n) {
+    finalists = candidates
+      .map(shot => ({ shot, v: evaluateOption(ctx, grid, ball, shot, screen, makeRng(screenSeed)).value }))
+      .sort((a, b) => a.v - b.v)
+      .slice(0, FINALISTS)
+      .map(x => x.shot)
+  }
+  const evals = finalists
+    .map(shot => evaluateOption(ctx, grid, ball, shot, n, makeRng(finalSeed)))
+    .sort((a, b) => a.value - b.value)
+  return { evals, finalSeed }
+}
+
+/** The best play from `ball` among candidateOptions (see searchBest). Throws if there is none. */
+export function bestOption(ctx: SimContext, grid: ValueGrid, ball: BallState, rng: Rng, n = 400): OptionEval {
+  const { evals } = searchBest(ctx, grid, ball, rng, n)
+  if (evals.length === 0) throw new Error('bestOption: no candidate options (no full-swing club in the bag)')
+  return evals[0]
+}
+
+/**
+ * Grades a played shot.
+ *  - chosen: the shot as played (any aim, candidate or not), always evaluated with the full n
+ *    samples on the finalists' stream (common random numbers), so a chosen shot that equals the
+ *    best candidate gets exactly the same value and a decision cost of 0.
+ *  - best / top3: from the two-stage search (searchBest). If the chosen shot evaluates better
+ *    than every finalist (e.g. a clever custom aim), it is the best play and costs nothing.
+ *  - decisionCost = max(0, chosen.value - best.value).
+ *  - execution = chosen.value - (1 + result.penalty + valueAt(result.end)). A result on the green
+ *    is valued with expectedPutts (valueAt), not its sampled putts: the shot's own strokes gained
+ *    is about where it finished; putting luck is separate.
+ * So execution - decisionCost = best.value - (1 + penalty + valueAt(end)) exactly, shot by shot:
+ * the two parts add up to strokes gained against the best play.
+ */
+export function gradeShot(
+  ctx: SimContext, grid: ValueGrid, ball: BallState, chosenShot: ShotInput, result: ShotResult, rng: Rng, n = 400,
+): ShotGrade {
+  const { evals, finalSeed } = searchBest(ctx, grid, ball, rng, n)
+  const chosen = evaluateOption(ctx, grid, ball, chosenShot, n, makeRng(finalSeed))
+  let pool = evals
+  if (pool.length === 0 || chosen.value < pool[0].value) {
+    pool = [chosen, ...pool.filter(e => !sameShot(e.shot, chosenShot))]
+  }
+  const best = pool[0]
+  const decisionCost = Math.max(0, chosen.value - best.value)
+  const execution = chosen.value - (1 + result.penalty + valueAt(grid, ctx, result.end))
+  return { chosen, best, top3: pool.slice(0, 3), decisionCost, execution }
+}
+
+function sameShot(a: ShotInput, b: ShotInput): boolean {
+  return a.club === b.club && a.swing === b.swing && a.aim.x === b.aim.x && a.aim.y === b.aim.y
+}

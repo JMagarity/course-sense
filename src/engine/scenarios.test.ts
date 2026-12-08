@@ -1,0 +1,82 @@
+// Spec "Validation" scenarios: the grading must never call an obviously bad play the best one.
+import { describe, it, expect } from 'vitest'
+import { bestOption, evaluateOption, gradeShot } from './evaluate'
+import { buildValueGrid } from './valueGrid'
+import { candidateOptions } from './options'
+import { buildBag } from './player'
+import { simulateShot, type SimContext } from './shot'
+import { makeRng } from './rng'
+import { dist } from './geometry'
+import type { ClubId, Hole, ShotInput } from './types'
+import {
+  deepRoughForestHole, DEEP_ROUGH_FOREST_BALL, openFairwayHole, OPEN_FAIRWAY_BALL,
+  tightObTeeHole, TIGHT_OB_TEE_BALL, parFiveOverWaterHole, PAR_FIVE_WATER_BALL,
+} from '../course/fixtures'
+
+const ALL: ClubId[] = ['D', '3W', '5W', '4i', '5i', '6i', '7i', '8i', '9i', 'PW', 'GW', 'SW', 'LW', 'P']
+const ctxFor = (hole: Hole, handicap: number): SimContext =>
+  ({ hole, bag: buildBag({ handicap, carryOverrides: {}, inBag: ALL, mode: 'real' }), pressure: 1 })
+const N = 400
+const fmt = (e: { shot: { club: string; swing: string; aim: { x: number; y: number } }; value: number; pPenalty: number; pGreen: number }) =>
+  `${e.shot.club} ${e.shot.swing} -> (${e.shot.aim.x.toFixed(0)}, ${e.shot.aim.y.toFixed(0)}) ${e.value.toFixed(3)} pPen ${e.pPenalty.toFixed(2)} pGreen ${e.pGreen.toFixed(2)}`
+
+describe('scenarios', () => {
+  it('18 handicap, deep rough 165 out behind trees: best is a punch; driver at the pin is among the worst', () => {
+    const ctx = ctxFor(deepRoughForestHole, 18)
+    const grid = buildValueGrid(ctx, { seed: 1 })
+    const ball = DEEP_ROUGH_FOREST_BALL
+    const best = bestOption(ctx, grid, ball, makeRng(1), N)
+    console.log('deep rough best:', fmt(best))
+    expect(best.shot.swing).toBe('punch')
+
+    // Task 7 ruling D: "driver among the worst" = decision cost >= 0.5, >= best punch + 0.3, and within 0.2 of the worst full swing at the pin.
+    const pin = deepRoughForestHole.pin
+    const driver = { club: 'D' as ClubId, swing: 'full' as const, aim: pin }
+    const grade = gradeShot(ctx, grid, ball, driver, simulateShot(ctx, ball, driver, makeRng(3)), makeRng(1), N)
+    const seed = 77 // common random numbers for the comparisons below
+    const evalAt = (shot: ShotInput) => evaluateOption(ctx, grid, ball, shot, N, makeRng(seed)).value
+    const dv = evalAt(driver)
+    const bestPunch = Math.min(...candidateOptions(ctx, ball, grid).filter(o => o.swing === 'punch').map(evalAt))
+    const fullAtPin = ctx.bag.clubs.filter(c => c.id !== 'P').map(c => evalAt({ club: c.id, swing: 'full', aim: pin }))
+    const worstFull = Math.max(...fullAtPin)
+    console.log(`driver at pin: decisionCost ${grade.decisionCost.toFixed(3)}, value ${dv.toFixed(3)}, best punch ${bestPunch.toFixed(3)}, worst full at pin ${worstFull.toFixed(3)}`)
+    expect(grade.decisionCost).toBeGreaterThanOrEqual(0.5)
+    expect(dv).toBeGreaterThanOrEqual(bestPunch + 0.3)
+    expect(worstFull - dv).toBeLessThanOrEqual(0.2)
+  }, 60_000)
+
+  it('scratch, fairway 165 out on an open hole: aims within 15 yd of the pin with a full club carrying 150-180', () => {
+    const ctx = ctxFor(openFairwayHole, 0)
+    const grid = buildValueGrid(ctx, { seed: 1 })
+    const best = bestOption(ctx, grid, OPEN_FAIRWAY_BALL, makeRng(1), N)
+    console.log('open fairway best:', fmt(best))
+    expect(dist(best.shot.aim, openFairwayHole.pin)).toBeLessThanOrEqual(15)
+    expect(best.shot.swing).toBe('full')
+    const carry = ctx.bag.clubs.find(c => c.id === best.shot.club)!.carry
+    expect(Math.abs(carry - 165)).toBeLessThanOrEqual(15)
+  }, 60_000)
+
+  it('20 handicap on a tight tee with OB both sides: the best tee club is not the driver', () => {
+    const ctx = ctxFor(tightObTeeHole, 20)
+    const grid = buildValueGrid(ctx, { seed: 1 })
+    const best = bestOption(ctx, grid, TIGHT_OB_TEE_BALL, makeRng(1), N)
+    console.log('tight OB tee best:', fmt(best))
+    expect(best.shot.club).not.toBe('D')
+  }, 60_000)
+
+  it('par 5 over water, second shot: a 5 handicap goes for the green', () => {
+    const ctx = ctxFor(parFiveOverWaterHole, 5)
+    const grid = buildValueGrid(ctx, { seed: 1 })
+    const best = bestOption(ctx, grid, PAR_FIVE_WATER_BALL, makeRng(1), N)
+    console.log('par 5 water, 5 hcp best:', fmt(best))
+    expect(best.pGreen).toBeGreaterThanOrEqual(0.2)
+  }, 60_000)
+
+  it('par 5 over water, second shot: a 25 handicap lays up (pGreen < 0.2)', () => {
+    const ctx = ctxFor(parFiveOverWaterHole, 25)
+    const grid = buildValueGrid(ctx, { seed: 1 })
+    const best = bestOption(ctx, grid, PAR_FIVE_WATER_BALL, makeRng(1), N)
+    console.log('par 5 water, 25 hcp best:', fmt(best))
+    expect(best.pGreen).toBeLessThan(0.2)
+  }, 60_000)
+})
