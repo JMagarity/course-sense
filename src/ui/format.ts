@@ -1,4 +1,4 @@
-import { dist, surfaceAt } from '../engine/geometry'
+import { dist, lineBlocked, pointInPolygon, surfaceAt } from '../engine/geometry'
 import type { ClubId, Hole, ShotInput, Surface, Swing, Vec2 } from '../engine/types'
 import { SURFACE_LABEL } from './components/ShotInfo'
 
@@ -15,9 +15,10 @@ export const SWING_LABEL: Record<Swing, string> = {
 const MINUS = '−'
 /** Within this many yards of the pin an aim counts as "at the pin". */
 const AT_PIN_YDS = 8
+/** A rough layup spot must lie within this many yards of the line to the pin. */
+const LAYUP_MAX_OFFLINE = 25
 /** A full-swing layup must leave at least this far to the pin. */
 const LAYUP_MIN_LEAVE = 40
-const WEDGES: ClubId[] = ['PW', 'GW', 'SW', 'LW']
 
 /** One decimal; never "-0.0". */
 export function fmt1(n: number): string {
@@ -41,34 +42,90 @@ export function fmtExecution(execution: number): string {
 /** Whole-number percent of a 0..1 share. */
 export const pct = (p: number): string => `${Math.round(p * 100)}%`
 
+/** Fairway centre-line offset (yd) beyond which a tee-shot aim is called left or right side. */
+const SIDE_YDS = 8
+/** Within this many yards of the green's centre an aim is "the middle of the green". */
+const GREEN_MIDDLE_YDS = 5
+
+/** Centre x of the fairway strip containing `p` (scanned along x), or undefined when `p` is not on fairway. */
+function fairwayCentreX(hole: Hole, p: Vec2): number | undefined {
+  if (surfaceAt(hole, p) !== 'fairway') return undefined
+  let lo = p.x, hi = p.x
+  while (lo > p.x - 80 && surfaceAt(hole, { x: lo - 1, y: p.y }) === 'fairway') lo -= 1
+  while (hi < p.x + 80 && surfaceAt(hole, { x: hi + 1, y: p.y }) === 'fairway') hi += 1
+  return (lo + hi) / 2
+}
+
+/** Mean of the points of the green area that holds the pin. */
+function greenCentre(hole: Hole): Vec2 {
+  const g = hole.areas.find(a => a.surface === 'green' && pointInPolygon(hole.pin, a.points))
+  if (!g || g.points.length === 0) return hole.pin
+  return {
+    x: g.points.reduce((a, q) => a + q.x, 0) / g.points.length,
+    y: g.points.reduce((a, q) => a + q.y, 0) / g.points.length,
+  }
+}
+
+/** The aim's role in the hole: where the player is trying to put the ball. */
 function aimLabel(shot: ShotInput, hole: Hole | undefined, from: Vec2 | undefined): string {
   if (!hole) return 'custom line'
   const { aim } = shot
-  if (dist(aim, hole.pin) <= AT_PIN_YDS) return 'at the pin'
-  const surface: Surface = surfaceAt(hole, aim)
-  const shortOfPin = from ? dist(from, aim) < dist(from, hole.pin) : true
   const toPin = dist(aim, hole.pin)
-  const partial = shot.swing === '3/4' || shot.swing === '1/2'
-  const wedge = WEDGES.includes(shot.club)
-  if (shortOfPin && (surface === 'fairway' || surface === 'rough' || surface === 'tee')) {
-    if (partial && !wedge) return 'to layup'
-    if (shot.swing === 'full' && !wedge && surface === 'fairway' && toPin >= LAYUP_MIN_LEAVE) return 'to layup'
+  if (toPin <= AT_PIN_YDS) return 'at the pin'
+  const surface: Surface = surfaceAt(hole, aim)
+  const origin = from ?? hole.tee
+  // Offsets from the pin in the shot's own frame: long along the line to the pin, right across it.
+  const lineLen = dist(origin, hole.pin) || 1
+  const ux = (hole.pin.x - origin.x) / lineLen, uy = (hole.pin.y - origin.y) / lineLen
+  const dx = aim.x - hole.pin.x, dy = aim.y - hole.pin.y
+  const long = dx * ux + dy * uy
+  const right = dx * uy - dy * ux
+
+  if (from && surfaceAt(hole, from) === 'tee' && hole.par !== 3 && surface !== 'green') {
+    const centre = fairwayCentreX(hole, aim)
+    if (centre !== undefined && aim.x - centre >= SIDE_YDS) return 'to the right side of the fairway'
+    if (centre !== undefined && centre - aim.x >= SIDE_YDS) return 'to the left side of the fairway'
+    return 'to the fairway'
   }
-  return 'custom line'
+  if (surface === 'green') {
+    if (dist(aim, greenCentre(hole)) <= GREEN_MIDDLE_YDS) return 'to the middle of the green'
+    if (Math.abs(right) >= 3 && Math.abs(right) >= Math.abs(long)) {
+      return `to the safe side, ${right < 0 ? 'left' : 'right'} of the pin`
+    }
+  }
+  if (from && surface !== 'green' && lineBlocked(hole, from, hole.pin) && !lineBlocked(hole, aim, hole.pin)) {
+    return 'around the trees'
+  }
+  const shortOfPin = from ? dist(from, aim) < dist(from, hole.pin) : true
+  if (shortOfPin && toPin >= LAYUP_MIN_LEAVE
+    && (surface === 'fairway' || ((surface === 'rough' || surface === 'tee') && Math.abs(right) <= LAYUP_MAX_OFFLINE))
+    && shot.swing !== 'chip' && shot.swing !== 'pitch' && shot.swing !== 'lob') {
+    return `layup to ${Math.round(toPin)} yd`
+  }
+  const yd = Math.round(toPin)
+  if (Math.abs(right) >= Math.abs(long)) return `${yd} yd ${right < 0 ? 'left' : 'right'} of the pin`
+  return `${yd} yd ${long < 0 ? 'short of' : 'past'} the pin`
 }
 
 /**
  * Plain-English name for a play, e.g. "7-iron, full, at the pin", "Punch out to the fairway",
- * "8-iron ¾ to layup". Without the hole the aim cannot be read, so it is a "custom line".
+ * "8-iron, ¾, layup to 70 yd". Without the hole the aim cannot be read, so it is a "custom line".
  */
 export function describeShot(shot: ShotInput, hole?: Hole, from?: Vec2): string {
   if (shot.swing === 'punch') {
     const where = hole ? SURFACE_LABEL[surfaceAt(hole, shot.aim)].toLowerCase() : 'clear'
     return `Punch out to the ${where}`
   }
-  const club = CLUB_NAME[shot.club]
-  const label = aimLabel(shot, hole, from)
-  if (shot.swing === 'full') return `${club}, full, ${label}`
-  const base = `${club} ${SWING_LABEL[shot.swing]}`
-  return label === 'custom line' ? `${base}, ${label}` : `${base} ${label}`
+  return `${CLUB_NAME[shot.club]}, ${SWING_LABEL[shot.swing]}, ${aimLabel(shot, hole, from)}`
+}
+
+/**
+ * Names for several plays at once. Any name shared by two or more plays gets ", leaves N yd"
+ * (the yards left to the pin from that play's aim), so rows never read identically.
+ */
+export function describeShots(shots: ShotInput[], hole?: Hole, from?: Vec2): string[] {
+  const names = shots.map(s => describeShot(s, hole, from))
+  if (!hole) return names
+  return names.map((n, i) =>
+    names.filter(m => m === n).length > 1 ? `${n}, leaves ${Math.round(dist(shots[i].aim, hole.pin))} yd` : n)
 }

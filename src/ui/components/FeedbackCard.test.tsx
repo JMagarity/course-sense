@@ -53,3 +53,19 @@ describe('FeedbackCard', () => {
     expect(screen.getByText('Execution: +0.4 (better than expected)')).toBeTruthy()
   })
 })
+
+describe('FeedbackCard labels', () => {
+  it('keeps best and chosen readable when they would read the same', () => {
+    const a = opt({ club: 'D', swing: 'full', aim: { x: 0, y: 250 } }, 3.9)
+    const b = opt({ club: 'D', swing: 'full', aim: { x: 3, y: 260 } }, 4.4)
+    const tee = { pos: { x: 0, y: 0 } }
+    render(<FeedbackCard grade={grade({ best: a, chosen: b, top3: [a, b, five], decisionCost: 0.5 })} hole={hole} from={tee.pos} />)
+    expect(screen.getByText(
+      'Driver, full, to the fairway, leaves 150 yd: 3.9 avg · Your Driver, full, to the fairway, leaves 140 yd: 4.4 avg → decision cost 0.5',
+    )).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /details/i }))
+    const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1)
+    const names = rows.map(r => within(r).getAllByRole('cell')[0].textContent)
+    expect(new Set(names).size).toBe(3)
+  })
+})

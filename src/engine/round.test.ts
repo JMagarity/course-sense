@@ -138,6 +138,15 @@ describe('summarize', () => {
     expect(sum.byCategory.recovery).toBeCloseTo(-0.9)
   })
 
+  it('leaves best plays (cost under 0.05) out of worst but keeps them in the totals', () => {
+    let s = newRound(course, profile, 1)
+    for (const c of [0, 0.04, 0.3]) s = applyShot(s, course, rec(s, result(), grade(c, 0), 'approach'))
+    const sum = summarize(s, course)
+    expect(sum.worst.map(r => r.grade.decisionCost)).toEqual([0.3])
+    expect(sum.sgDecision).toBeCloseTo(-0.34)
+    expect(sum.byCategory.approach).toBeCloseTo(-0.34)
+  })
+
   it('has all four category keys even with no shots, and zero score', () => {
     const sum = summarize(newRound(course, profile, 1), course)
     expect(sum.byCategory).toEqual({ tee: 0, approach: 0, recovery: 0, around_green: 0 })

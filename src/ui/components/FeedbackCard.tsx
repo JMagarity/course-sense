@@ -1,21 +1,20 @@
 import { useState } from 'react'
 import type { ShotGrade } from '../../engine/evaluate'
 import type { Hole, Vec2 } from '../../engine/types'
-import { describeShot, fmt1, fmtExecution, pct } from '../format'
-
-/** Below this decision cost (strokes) the play counts as the best one. */
-const BEST_PLAY_COST = 0.05
+import { BEST_PLAY_COST } from '../../engine/round'
+import { describeShots, fmt1, fmtExecution, pct } from '../format'
 
 type Props = { grade: ShotGrade; hole: Hole; from?: Vec2 }
 
 /** The decision feedback for one shot: a one-liner, with the top 3 plays and execution on tap. */
 export function FeedbackCard({ grade, hole, from }: Props) {
   const [open, setOpen] = useState(false)
-  const name = (shot: ShotGrade['chosen']['shot']) => describeShot(shot, hole, from)
   const { chosen, best, decisionCost } = grade
+  const [bestName, chosenName] = describeShots([best.shot, chosen.shot], hole, from)
+  const topNames = describeShots(grade.top3.map(o => o.shot), hole, from)
   const line = decisionCost < BEST_PLAY_COST
-    ? `Best play. ${name(chosen.shot)}: ${fmt1(chosen.value)} avg`
-    : `${name(best.shot)}: ${fmt1(best.value)} avg · Your ${name(chosen.shot)}: ${fmt1(chosen.value)} avg → decision cost ${fmt1(decisionCost)}`
+    ? `Best play. ${describeShots([chosen.shot], hole, from)[0]}: ${fmt1(chosen.value)} avg`
+    : `${bestName}: ${fmt1(best.value)} avg · Your ${chosenName}: ${fmt1(chosen.value)} avg → decision cost ${fmt1(decisionCost)}`
 
   return (
     <div className="feedback">
@@ -37,7 +36,7 @@ export function FeedbackCard({ grade, hole, from }: Props) {
             <tbody>
               {grade.top3.map((o, i) => (
                 <tr key={i}>
-                  <td>{name(o.shot)}</td>
+                  <td>{topNames[i]}</td>
                   <td className="num">{fmt1(o.value)}</td>
                   <td className="num">{pct(o.pPenalty)}</td>
                   <td className="num">{pct(o.pGreen)}</td>
