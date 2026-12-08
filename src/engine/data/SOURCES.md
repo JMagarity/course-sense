@@ -97,3 +97,36 @@ All values below are from recollection of the published figures, not re-fetched;
   low / 0.57 mid; 40 yd: about 0.72 low / 0.96 mid. On a hit the ball still stops near the entry point.
 - Task 7 fix round 2 (ruling H): `TREES_ESCAPE_YDS` 10 -> 3 (just clears the ball's own lie), so a
   ball just inside a stand is no longer cheaper than the deep rough in front of it.
+
+## Task 9 calibration changes (bot rounds on Harrowgate Pines, `npm run calibrate`)
+Baseline (20 rounds per handicap, seeds 9000-9019): 0 hcp 70.7 / fairways 57.5% / GIR 80.8% / 0.35 penalties;
+10 hcp 78.9 / 45.4 / 58.3 / 0.70; 18 hcp 88.9 / 36.4 / 31.7 / 0.70; 28 hcp 101.2 / 36.1 / 11.1 / 1.40.
+Low handicaps hit far too many greens and scored too low; putting was too harsh for the mid/high anchors.
+Constraint found while tuning: the 18-handicap dispersion products (anchors 15 and 20) are pinned by the
+knife-edge scenario tests (forest tree cell vs deep rough, margin about 0.04 of the allowed 0.05); every
+tried change to 18-hcp iron dispersion or mishit rate broke them, so those products were kept.
+- LAT_SD_BASE: irons/wedges widened (7i 2.8 -> 3.8, etc.) and woods kept no tighter than irons
+  (D 4.0, 3W 3.95, 5W 3.9) so a partial swing with a longer club is never more accurate than a full iron.
+  LAT_SD_FACTOR re-scaled to [1.0, 1.04, 1.07, 1.09, 1.216, 1.55, 1.85, 2.1] so iron products at 15/20
+  equal the old ones (2.8 x 1.48 = 3.8 x 1.09). Reason: scratch/10 GIR 81%/58% -> realistic 60-70%/40-48%.
+  Side effect: driver at 15-20 is narrower than before (fairways stay in band because of mishits).
+- DIST_SD_FACTOR low anchors 1.0/1.2/1.4 -> 1.2/1.3/1.45 (scratch distance control a little looser).
+- ROLL: D [20..8] -> [14..7], 3W [16..7] -> [12..5]. Scratch total driving ~265 yd was long against
+  Arccos (~255-260); shorter drives also lower low-handicap GIR.
+- MISHIT_CURVE: [0.035, 0.055, 0.09, 0.11, 0.14, 0.18, 0.22, 0.26] (10: 0.08 -> 0.09, 25+ raised, 36 now
+  0.26 so the 36-hcp per-club rate is 22-33%, matching the prose "about a quarter"). Scratch stays 0.035:
+  more would pull the 7i mean carry below the shot test's 3% tolerance.
+- shot.ts mishit: carry x(0.3-0.7) -> x(0.2-0.6) and lateral x2.5 -> x3.5 (big misses cost more, mostly
+  for the learning-mode gap); deep rough/trees mishit multiplier 4/2.5 -> 3/2 so deep-rough lies keep
+  about the old effective rate with the higher base curve.
+- shot.ts rough lie: distSd 1.3 -> 1.8, latSd 1.2 -> 1.6 (fliers / less control from rough; lowers GIR
+  after a missed fairway instead of making every approach worse).
+- PUTT_MAKE_SCALE [1.05, 1.45, 1.7, 1.95, 2.2, 2.45, 2.7, 3.0] -> [1.05, 1.15, 1.25, 1.38, 1.5, 1.6, 1.7,
+  1.85]. Fixes the prose/table mismatch: a 20 handicap now makes about 23% from 10 ft (prose: about 20%;
+  old table gave 14%). Bots were taking 36-38 putts at 18-28 against real 33-36.
+- THREE_PUTT_PCT -> [0.04, 0.05, 0.065, 0.08, 0.10, 0.115, 0.13, 0.16] (same reason).
+- SHORT_GAME_SD_PCT -> [10, 12, 15, 18, 21, 24, 27, 30] (up-and-down rates were far below published).
+- Not reachable by number tuning: penalty strokes for 18 (1.5-4) and 28 (3-6.5). The course has water on
+  7 holes and one-sided OB on 3; anything beyond a hole's mapped area is rough, and the model has no lost
+  ball or unplayable. Doubling every mishit rate gave only 1.43 (18) and 2.23 (28) penalties while scores
+  went to 99 and 117. Wider mishit lateral spread lowered penalties (balls leave the hazards' reach).

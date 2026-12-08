@@ -31,8 +31,8 @@ const CARRY: Record<FullClub, Cols> = {
 
 // Roll-out after landing on a fairway (yards); shrinks for slower swings.
 const ROLL: Record<FullClub, Cols> = {
-  D:    [20, 18, 16, 14, 12, 11, 10, 8],
-  '3W': [16, 14, 13, 12, 10, 9, 8, 7],
+  D:    [14, 13, 12, 11, 10, 9, 8, 7],
+  '3W': [12, 11, 10, 9, 8, 7, 6, 5],
   '5W': [12, 11, 10, 9, 8, 7, 6, 5],
   '4i': [9, 8, 8, 7, 6, 5, 5, 4],
   '5i': [8, 7, 7, 6, 5, 5, 4, 4],
@@ -52,28 +52,28 @@ const DIST_SD_BASE: Record<FullClub, number> = {
   D: 3.6, '3W': 3.4, '5W': 3.3, '4i': 3.2, '5i': 3.1, '6i': 3.0, '7i': 3.0,
   '8i': 2.9, '9i': 2.9, PW: 2.8, GW: 2.8, SW: 2.9, LW: 3.0,
 }
-const DIST_SD_FACTOR: Cols = [1.0, 1.2, 1.4, 1.65, 1.9, 2.1, 2.3, 2.6]
+const DIST_SD_FACTOR: Cols = [1.2, 1.3, 1.45, 1.65, 1.9, 2.1, 2.3, 2.6]
 // latSdDeg: SD of the start-line + curve angle in degrees.
 const LAT_SD_BASE: Record<FullClub, number> = {
-  D: 4.0, '3W': 3.7, '5W': 3.4, '4i': 3.2, '5i': 3.0, '6i': 2.9, '7i': 2.8,
-  '8i': 2.7, '9i': 2.6, PW: 2.5, GW: 2.5, SW: 2.6, LW: 2.7,
+  D: 4.0, '3W': 3.95, '5W': 3.9, '4i': 3.9, '5i': 3.85, '6i': 3.85, '7i': 3.8,
+  '8i': 3.75, '9i': 3.7, PW: 3.65, GW: 3.65, SW: 3.7, LW: 3.8,
 }
-const LAT_SD_FACTOR: Cols = [1.0, 1.15, 1.3, 1.48, 1.65, 1.8, 1.95, 2.15]
+const LAT_SD_FACTOR: Cols = [1.0, 1.04, 1.07, 1.09, 1.216, 1.55, 1.85, 2.1]
 // mishitRate: probability of a big miss (shank, top, chunk, severe slice/hook).
 const MISHIT_BASE: Record<FullClub, number> = {
   D: 1.25, '3W': 1.2, '5W': 1.15, '4i': 1.15, '5i': 1.1, '6i': 1.0, '7i': 1.0,
   '8i': 0.95, '9i': 0.9, PW: 0.85, GW: 0.85, SW: 0.9, LW: 0.95,
 }
-const MISHIT_CURVE: Cols = [0.035, 0.055, 0.08, 0.11, 0.14, 0.17, 0.20, 0.24]
+const MISHIT_CURVE: Cols = [0.035, 0.055, 0.09, 0.11, 0.14, 0.18, 0.22, 0.26]
 
 // Short game (chip / pitch / lob): proximity SD as % of shot length.
-const SHORT_GAME_SD_PCT: Cols = [12, 14, 17, 20, 24, 28, 32, 36]
+const SHORT_GAME_SD_PCT: Cols = [10, 12, 15, 18, 21, 24, 27, 30]
 
 // Putting. Make probability at distance d feet = TOUR_MAKE_CURVE(d * makeScale):
 // the player's putts behave like tour putts from a proportionally longer distance.
 // threePuttPct: chance of a 3-putt (or worse) from the reference 30 ft.
-const PUTT_MAKE_SCALE: Cols = [1.05, 1.45, 1.7, 1.95, 2.2, 2.45, 2.7, 3.0]
-const THREE_PUTT_PCT: Cols = [0.04, 0.06, 0.09, 0.12, 0.16, 0.20, 0.24, 0.28]
+const PUTT_MAKE_SCALE: Cols = [1.05, 1.15, 1.25, 1.38, 1.5, 1.6, 1.7, 1.85]
+const THREE_PUTT_PCT: Cols = [0.04, 0.05, 0.065, 0.08, 0.10, 0.115, 0.13, 0.16]
 
 /** Tour make-rate by distance in feet (Broadie / PGA Tour), linearly interpolated. */
 export const TOUR_MAKE_CURVE: readonly (readonly [number, number])[] = [

@@ -46,12 +46,12 @@ type Lie = { dist: number; distSd: number; latSd: number; mishit: number }
 function lieFor(surface: Surface, club: ClubId): Lie {
   switch (surface) {
     case 'rough':
-      return { dist: 0.95, distSd: 1.3, latSd: 1.2, mishit: 1 }
+      return { dist: 0.95, distSd: 1.8, latSd: 1.6, mishit: 1 }
     case 'deep_rough':
     case 'trees':
       return LONG_CLUBS.includes(club)
-        ? { dist: 0.55, distSd: 2, latSd: 1.6, mishit: 4 }
-        : { dist: 0.75, distSd: 2, latSd: 1.6, mishit: 2.5 }
+        ? { dist: 0.55, distSd: 2, latSd: 1.6, mishit: 3 }
+        : { dist: 0.75, distSd: 2, latSd: 1.6, mishit: 2 }
     case 'bunker':
       return { dist: 0.85, distSd: 1.5, latSd: 1, mishit: 1 }
     default:
@@ -131,7 +131,7 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
   let mishitProb: number
   let rollYds: number // roll on a firm surface, before the landing-surface factor and mishit
   let surfaceRoll = rollFactor
-  let mishitLatMult = 2.5
+  let mishitLatMult = 3.5
 
   if (isShortGame) {
     const [lo, hi] = SHORT_RANGE[shot.swing]!
@@ -170,7 +170,7 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
   // 2-3. carry and direction
   let carry = carryTarget + distSdYds * rng.normal()
   const angle = aimBearing + latSdRad * rng.normal() * (mishit ? mishitLatMult : 1)
-  if (mishit) carry *= 0.3 + 0.4 * rng.next()
+  if (mishit) carry *= 0.2 + 0.4 * rng.next()
   if (isPunch) carry = clamp(carry, PUNCH_CARRY_RANGE[0], PUNCH_CARRY_RANGE[1])
   carry = Math.max(0, carry)
 
