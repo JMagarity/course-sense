@@ -74,12 +74,22 @@ describe('applyShot', () => {
     expect(s.pickedUp[0]).toBe(true)
   })
 
-  it('a hole finished on the green with exactly 10+ strokes is a real score, not picked up', () => {
+  it('a green finish that would exceed 10 strokes is capped at 10 and picked up', () => {
     let s = newRound(course, profile, 1)
     for (let i = 0; i < 8; i++) s = applyShot(s, course, rec(s, result({ surface: 'rough' })))
     s = applyShot(s, course, rec(s, result({ surface: 'green', putts: 2 })))
-    expect(s.scores[0]).toBe(11)
+    expect(s.scores[0]).toBe(10)
+    expect(s.pickedUp[0]).toBe(true)
+    expect(s.holeIndex).toBe(1)
+  })
+
+  it('a green finish totalling exactly 10 strokes is a real score, not picked up', () => {
+    let s = newRound(course, profile, 1)
+    for (let i = 0; i < 7; i++) s = applyShot(s, course, rec(s, result({ surface: 'rough' })))
+    s = applyShot(s, course, rec(s, result({ surface: 'green', putts: 2 })))
+    expect(s.scores[0]).toBe(10)
     expect(s.pickedUp[0]).toBe(false)
+    expect(s.holeIndex).toBe(1)
   })
 
   it('finishes the round after hole 18 and leaves the ball put', () => {

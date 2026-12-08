@@ -88,10 +88,11 @@ export function applyShot(state: RoundState, course: Course, record: ShotRecord)
     return { ...state, shots, holeStrokes: strokes, ball: result.end }
   }
 
-  const pickedUpNow = !onGreen
+  // Over the cap on any finish, or still off the green at the cap, means picked up.
+  const pickedUpNow = strokes > MAX_HOLE_STROKES || (!onGreen && strokes >= MAX_HOLE_STROKES)
   const scores = [...state.scores]
   const pickedUp = [...state.pickedUp]
-  scores[state.holeIndex] = pickedUpNow ? MAX_HOLE_STROKES : strokes
+  scores[state.holeIndex] = Math.min(strokes, MAX_HOLE_STROKES)
   pickedUp[state.holeIndex] = pickedUpNow
 
   const next = state.holeIndex + 1
