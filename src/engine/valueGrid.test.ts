@@ -80,7 +80,7 @@ describe('the grid is hazard-aware', () => {
     const clear = valueAt(clearGrid, clearCtx, ballAt(openFairwayHole, pos))
     console.log(`trees: blocked ${blocked.toFixed(3)} vs clear ${clear.toFixed(3)} at (${pos.x}, ${pos.y})`)
     expect(blocked - clear).toBeGreaterThanOrEqual(0.15)
-  })
+  }, 30_000) // builds two grids; the default 5 s is tight when the whole suite runs in parallel
 
   it('the grid values going around the trees: the blocked fairway cell is within 0.25 of the best hand-picked shot', () => {
     // Hand-checked options from (2.5, 202.5): around the stand on either side, short of it, over
