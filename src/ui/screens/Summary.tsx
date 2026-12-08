@@ -17,6 +17,20 @@ const toParText = (n: number) => (n === 0 ? 'E' : n > 0 ? `+${n}` : `−${Math.a
 
 type Props = { round: RoundState; course: Course; onDone: () => void }
 
+/** Append the finished round to history unless it is already there (keyed on the round id). */
+export function recordFinishedRound(round: RoundState, course: Course): void {
+  if (loadHistory().some(r => r.id === round.id)) return
+  const { worst, ...summary } = summarize(round, course)
+  appendHistory({
+    ...summary,
+    id: round.id,
+    date: new Date().toISOString(),
+    courseName: round.courseName,
+    handicap: round.profile.handicap,
+    worstSnapshots: worst,
+  })
+}
+
 export function Summary({ round, course, onDone }: Props) {
   const summary = useMemo(() => summarize(round, course), [round, course])
   const [open, setOpen] = useState<number | null>(null)
@@ -24,18 +38,9 @@ export function Summary({ round, course, onDone }: Props) {
   // Record the round once (keyed on its id, so a re-render or remount never doubles it), then
   // clear the saved round so Home no longer offers to resume it.
   useEffect(() => {
-    if (!loadHistory().some(r => r.id === round.id)) {
-      appendHistory({
-        ...summary,
-        id: round.id,
-        date: new Date().toISOString(),
-        courseName: round.courseName,
-        handicap: round.profile.handicap,
-        worstSnapshots: summary.worst,
-      })
-    }
+    recordFinishedRound(round, course)
     saveActiveRound(null)
-  }, [round, summary])
+  }, [round, course])
 
   const selected = open !== null ? summary.worst[open] : null
 

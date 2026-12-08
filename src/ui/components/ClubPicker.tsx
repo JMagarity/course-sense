@@ -8,9 +8,11 @@ type Props = {
   value: ClubChoice
   onChange: (v: ClubChoice) => void
   disabled?: boolean
+  /** Carry (yd) for the selected swing, shown when it is not a full swing. */
+  swingCarry?: number
 }
 
-export function ClubPicker({ options, value, onChange, disabled }: Props) {
+export function ClubPicker({ options, value, onChange, disabled, swingCarry }: Props) {
   const current = options.find(o => o.club === value.club)
   return (
     <div className="club-picker">
@@ -32,6 +34,9 @@ export function ClubPicker({ options, value, onChange, disabled }: Props) {
           </button>
         ))}
       </div>
+      {current && value.swing !== 'full' && swingCarry !== undefined && (
+        <p className="muted swing-carry">{value.club} {value.swing}: carries {Math.round(swingCarry)} yd</p>
+      )}
       {current && (
         <div className="swings" role="group" aria-label="Swing">
           {current.swings.map(s => (

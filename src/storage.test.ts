@@ -12,7 +12,7 @@ const course = { name: 'Test', holes: [openFairwayHole] }
 
 const record = (id: string): RoundSummaryRecord => ({
   id, date: '2026-12-07', courseName: 'Test', handicap: 14, worstSnapshots: [],
-  score: 80, toPar: 8, sgDecision: -1.2, sgExecution: -3, worst: [],
+  score: 80, toPar: 8, sgDecision: -1.2, sgExecution: -3,
   byCategory: { tee: -0.5, approach: -0.4, recovery: -0.2, around_green: -0.1 }, mode: 'real',
 })
 
@@ -29,6 +29,16 @@ describe('storage', () => {
     expect(loadSettings()).toEqual({ holdFeedback: false, mode: 'real' })
     saveSettings({ holdFeedback: true, mode: 'learning' })
     expect(loadSettings()).toEqual({ holdFeedback: true, mode: 'learning' })
+  })
+
+  it('loads an old history record that stored its worst shots twice, keeping one copy', () => {
+    const old = { ...record('old'), worst: [{ hole: 3 }], worstSnapshots: [{ hole: 3 }] }
+    localStorage.setItem('cs.history.v1', JSON.stringify([old]))
+    const [r] = loadHistory()
+    expect(r.worstSnapshots).toEqual([{ hole: 3 }])
+    expect('worst' in r).toBe(false)
+    localStorage.setItem('cs.history.v1', JSON.stringify([{ ...record('older'), worst: [{ hole: 1 }], worstSnapshots: undefined }]))
+    expect(loadHistory()[0].worstSnapshots).toEqual([{ hole: 1 }])
   })
 
   it('history appends in order', () => {

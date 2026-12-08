@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { Play, type PlayClient } from './Play'
 import { HoleMap, screenToYards } from '../components/HoleMap'
 import { loadCourse } from '../../course/course'
-import { newRound } from '../../engine/round'
+import { newRound, type RoundState } from '../../engine/round'
 import { loadActiveRound, loadHistory, saveActiveRound, saveSettings } from '../../storage'
 import type { HitOutcome } from '../../worker/engineClient'
 import type { ShotResult } from '../../engine/shot'
@@ -191,5 +191,77 @@ describe('Play', () => {
     expect(screen.getByText(/round complete/i)).toBeTruthy()
     expect(loadHistory()).toHaveLength(1)
     expect(loadActiveRound()).toBeNull()
+  })
+
+  it('shows a one-line hole result with feedback not held, and a scorecard toggle', async () => {
+    const hole = course.holes[0]
+    const client = fakeClient()
+    client.hit.mockResolvedValue(sinkPutt(hole) as never)
+    const { svg } = await ready(client)
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
+    await waitFor(() => expect(client.loadHole).toHaveBeenCalledWith(1))
+    const diff = 2 - hole.par
+    const par = diff === 0 ? 'E' : diff > 0 ? `+${diff}` : `−${-diff}`
+    expect(screen.getByText(`Hole 1: 2 (${par}) · Round ${par}`)).toBeTruthy()
+    expect(screen.queryByRole('table', { name: /scorecard/i })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Scorecard' }))
+    const card = screen.getByRole('table', { name: /scorecard/i })
+    expect(card.textContent).toContain('2')
+    fireEvent.click(screen.getByRole('button', { name: /hide scorecard/i }))
+    expect(screen.queryByRole('table', { name: /scorecard/i })).toBeNull()
+  })
+
+  it('writes P and the strokes for a picked-up hole', async () => {
+    const hole = course.holes[0]
+    saveActiveRound({
+      ...newRound(course, profile, 4242), holeStrokes: 9,
+      ball: { pos: { x: hole.tee.x, y: hole.tee.y + 120 }, surface: 'fairway' },
+    })
+    const client = fakeClient()
+    client.hit.mockResolvedValue(outcomeTo(0, 250) as never)
+    const { svg } = await ready(client)
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
+    await waitFor(() => expect(client.loadHole).toHaveBeenCalledWith(1))
+    expect(screen.getByText('Hole 1: P (10)')).toBeTruthy()
+  })
+
+  it('defaults to the highest-loft wedge inside 50 yd: chip to 25 yd, pitch beyond', async () => {
+    const hole = course.holes[0]
+    const near = (yd: number): RoundState => ({
+      ...newRound(course, profile, 4242), holeStrokes: 2,
+      ball: { pos: { x: hole.pin.x, y: hole.pin.y - yd }, surface: 'fairway' },
+    })
+    saveActiveRound(near(20))
+    const a = await ready(fakeClient())
+    expect(screen.getByRole('button', { name: /^SW/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: 'chip' }).getAttribute('aria-pressed')).toBe('true')
+    a.view.unmount()
+    saveActiveRound(near(40))
+    await ready(fakeClient())
+    expect(screen.getByRole('button', { name: /^SW/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: 'pitch' }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('shows the selected swing carry for a partial swing', async () => {
+    const { svg } = await ready(fakeClient())
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    fireEvent.click(screen.getByRole('button', { name: '3/4' }))
+    expect(screen.getByText(/3\/4: carries \d+ yd/)).toBeTruthy()
+  })
+
+  it('records a finished round in history before the summary is opened', async () => {
+    const last = course.holes[17]
+    saveActiveRound({ ...newRound(course, profile, 4242), holeIndex: 17, ball: { pos: last.tee, surface: 'tee' } })
+    const client = fakeClient()
+    client.hit.mockResolvedValue(sinkPutt(last) as never)
+    const { svg } = await ready(client)
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
+    await waitFor(() => expect(screen.getByRole('button', { name: /see summary/i })).toBeTruthy())
+    expect(loadHistory()).toHaveLength(1) // before "See summary"
+    fireEvent.click(screen.getByRole('button', { name: /see summary/i }))
+    expect(loadHistory()).toHaveLength(1) // still once
   })
 })

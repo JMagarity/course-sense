@@ -3,7 +3,8 @@ import type { RoundState, RoundSummary, ShotRecord } from './engine/round'
 import type { Mode } from './engine/types'
 
 export type Settings = { holdFeedback: boolean; mode: Mode }
-export type RoundSummaryRecord = RoundSummary & {
+/** A stored round: the summary without its `worst` list (the shots live once, in worstSnapshots). */
+export type RoundSummaryRecord = Omit<RoundSummary, 'worst'> & {
   id: string
   date: string
   courseName: string
@@ -71,7 +72,12 @@ export function saveActiveRound(r: RoundState | null): void {
 
 export function loadHistory(): RoundSummaryRecord[] {
   const v = read(KEYS.history)
-  return Array.isArray(v) ? (v as RoundSummaryRecord[]) : []
+  if (!Array.isArray(v)) return []
+  // Older records stored the worst shots twice (`worst` and `worstSnapshots`); keep one copy.
+  return v.filter(isObj).map(r => {
+    const { worst, ...rest } = r
+    return { ...rest, worstSnapshots: Array.isArray(r.worstSnapshots) ? r.worstSnapshots : Array.isArray(worst) ? worst : [] } as unknown as RoundSummaryRecord
+  })
 }
 export function appendHistory(rec: RoundSummaryRecord): void {
   write(KEYS.history, [...loadHistory(), rec])

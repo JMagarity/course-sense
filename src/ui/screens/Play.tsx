@@ -4,7 +4,7 @@ import { dist } from '../../engine/geometry'
 import { buildBag } from '../../engine/player'
 import { applyShot, MAX_HOLE_STROKES, type RoundState, type ShotRecord } from '../../engine/round'
 import { allowedSwings, carryForLie, type SimContext } from '../../engine/shot'
-import type { Surface, Vec2 } from '../../engine/types'
+import type { ClubId, Surface, Swing, Vec2 } from '../../engine/types'
 import { loadActiveRound, loadSettings, saveActiveRound } from '../../storage'
 import type { EngineClient } from '../../worker/engineClient'
 import { ClubPicker, type ClubChoice, type ClubOption } from '../components/ClubPicker'
@@ -12,7 +12,8 @@ import { HoleMap } from '../components/HoleMap'
 import { FeedbackCard } from '../components/FeedbackCard'
 import { HoleReview } from '../components/HoleReview'
 import { ShotInfo, SURFACE_LABEL } from '../components/ShotInfo'
-import { Summary } from './Summary'
+import { Scorecard } from './Scorecard'
+import { recordFinishedRound, Summary } from './Summary'
 
 export type PlayClient = Pick<EngineClient, 'init' | 'loadHole' | 'hit'>
 
@@ -53,10 +54,35 @@ function defaultFeedback({ record, hold }: FeedbackSlotProps): ReactNode {
   return <FeedbackCard grade={record.grade} hole={course.holes[record.hole]} from={record.from.pos} />
 }
 
+/** Highest loft first: the wedge to reach for around the green. */
+const WEDGE_LOFT_ORDER: ClubId[] = ['LW', 'SW', 'GW', 'PW']
+/** Up to this far from the pin the default short-game swing is a chip; beyond it, a pitch. */
+const CHIP_MAX_YDS = 25
+/** Inside this far from the pin the short-game swings are on offer. */
+const SHORT_GAME_YDS = 50
+
 function defaultChoice(options: ClubOption[], toPin: number): ClubChoice | null {
   if (options.length === 0) return null
+  if (toPin <= SHORT_GAME_YDS) {
+    const swing: Swing = toPin <= CHIP_MAX_YDS ? 'chip' : 'pitch'
+    for (const club of WEDGE_LOFT_ORDER) {
+      if (options.some(o => o.club === club && o.swings.includes(swing))) return { club, swing }
+    }
+  }
   const best = options.reduce((a, b) => (Math.abs(b.carryForLie - toPin) < Math.abs(a.carryForLie - toPin) ? b : a))
   return { club: best.club, swing: best.swings[0] }
+}
+
+const toParText = (n: number) => (n === 0 ? 'E' : n > 0 ? `+${n}` : `−${Math.abs(n)}`)
+
+/** One line for a hole just completed: "Hole 4: 5 (+1) · Round +3", or "Hole 4: P (10)" when picked up. */
+export function describeHoleResult(round: RoundState, holeIndex: number): string | null {
+  const score = round.scores[holeIndex]
+  if (score === null || score === undefined) return null
+  const n = course.holes[holeIndex].number
+  if (round.pickedUp[holeIndex]) return `Hole ${n}: P (${score})`
+  const toPar = round.scores.reduce<number>((acc, sc, i) => (sc === null ? acc : acc + sc - course.holes[i].par), 0)
+  return `Hole ${n}: ${score} (${toParText(score - course.holes[holeIndex].par)}) · Round ${toParText(toPar)}`
 }
 
 export function Play({ client, onExit, animate = true, renderFeedback = defaultFeedback }: Props) {
@@ -71,6 +97,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
   const [review, setReview] = useState<ShotRecord[] | null>(null)
   const [flight, setFlight] = useState<Vec2[] | undefined>(undefined)
   const [attempt, setAttempt] = useState(0)
+  const [showCard, setShowCard] = useState(false)
   const initRef = useRef<Promise<void> | null>(null)
   const hold = useMemo(() => loadSettings().holdFeedback, [])
 
@@ -139,6 +166,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
   const valid = choice && options.some(o => o.club === choice.club && o.swings.includes(choice.swing))
   const sel = valid ? choice : defaultChoice(options, toPin)
   const selClub = sel ? ctx.bag.clubs.find(c => c.id === sel.club) : undefined
+  const shortSwing = sel?.swing === 'chip' || sel?.swing === 'pitch' || sel?.swing === 'lob'
   const ring = sel && selClub
     ? carryForLie(selClub, sel.swing, ball.surface, aim ? dist(ball.pos, aim) : 0)
     : undefined
@@ -156,6 +184,8 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
       }
       const next = applyShot(round, course, record)
       saveActiveRound(next)
+      // Record at once: a finished round must reach history even if the summary is never opened.
+      if (next.finished) recordFinishedRound(next, course)
       setRound(next)
       setLast(record)
       setAim(null)
@@ -173,6 +203,9 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
     }
   }
 
+  // A hole just completed with feedback not held: say how it went (held feedback reads it on the review screen).
+  const holeResult = last && !hold && last.hole !== round.holeIndex ? describeHoleResult(round, last.hole) : null
+
   return (
     <section className="play">
       <div className="play-map">
@@ -189,16 +222,22 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
           </div>
         )}
         {sel && (
-          <ClubPicker options={options} value={sel} onChange={setChoice} disabled={busy} />
+          <ClubPicker options={options} value={sel} onChange={setChoice} disabled={busy}
+            swingCarry={shortSwing && !aim ? undefined : ring} />
         )}
         <p className="muted aim-hint">{aim ? `Aim ${Math.round(dist(ball.pos, aim))} yd out.` : 'Tap the map to set your aim.'}</p>
         <button className="primary" disabled={!aim || !sel || busy || loading} onClick={onHit}>Hit</button>
         {last && (
           <div className="result">
             <p className="result-line">{describeResult(last, course.holes[last.hole].pin, round.pickedUp[last.hole])}</p>
+            {holeResult && <p className="hole-result">{holeResult}</p>}
             {(!hold || last.hole === round.holeIndex) && renderFeedback({ record: last, round, hold })}
           </div>
         )}
+        <button type="button" className="link" aria-expanded={showCard} onClick={() => setShowCard(v => !v)}>
+          {showCard ? 'Hide scorecard' : 'Scorecard'}
+        </button>
+        {showCard && <Scorecard round={round} course={course} />}
       </div>
     </section>
   )

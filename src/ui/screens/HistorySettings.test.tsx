@@ -7,7 +7,7 @@ import { appendHistory, loadSettings, saveSettings, type RoundSummaryRecord } fr
 
 const rec = (id: string, date: string, score: number, mode: 'real' | 'learning' = 'real'): RoundSummaryRecord => ({
   id, date, courseName: 'Test', handicap: 14, worstSnapshots: [], score, toPar: score - 72,
-  sgDecision: -1.25, sgExecution: 0.4, worst: [],
+  sgDecision: -1.25, sgExecution: 0.4,
   byCategory: { tee: 0, approach: 0, recovery: 0, around_green: 0 }, mode,
 })
 
