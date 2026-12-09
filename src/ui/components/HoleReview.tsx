@@ -33,7 +33,7 @@ export function HoleReview({ records, round, course, last, renderFeedback, onDon
       </div>
       <hr />
       <button className="primary" onClick={() => (atEnd ? onDone() : setI(i + 1))}>
-        {!atEnd ? 'Next shot' : last ? 'See summary' : 'Next hole'}
+        {!atEnd ? 'Next shot' : last ? 'See round summary' : 'Next hole'}
       </button>
     </section>
   )

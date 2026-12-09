@@ -299,7 +299,8 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
       }
       if (key && cameraKey.current === key) {
         const n = out.result.putts
-        const putts = n !== undefined
+        // A hole picked up at the stroke cap is not putted out: the card says "Picked up".
+        const putts = n !== undefined && !next.pickedUp[round.holeIndex]
           ? puttPlan(out.result.end.pos, shotHole.pin, Math.min(4, Math.max(1, n)) as 1 | 2 | 3 | 4,
             round.profile.handicap, cosmeticSeed(round.seed, shotHole.number, round.holeStrokes + 1))
           : null

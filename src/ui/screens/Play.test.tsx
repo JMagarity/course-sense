@@ -501,8 +501,56 @@ describe('Play with the shot camera', () => {
     fireEvent.click(screen.getByRole('button', { name: /see round summary/i }))
     expect(screen.getByText(/hole 18 complete/i)).toBeTruthy()
     expect(screen.queryByText(/round complete/i)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /see summary/i }))
+    fireEvent.click(screen.getByRole('button', { name: /see round summary/i }))
     expect(screen.getByText(/round complete/i)).toBeTruthy()
+  })
+
+  it.each([
+    ['water', 'Water'],
+    ['ob', 'Out of bounds'],
+  ] as const)('a %s shot: the camera flies to the hazard, the map then shows the ball at the drop spot', async (event, label) => {
+    const hole = course.holes[0]
+    const hazard = { x: hole.tee.x + 30, y: hole.tee.y + 200 } // where the ball left play
+    const drop = { x: hole.tee.x + 5, y: hole.tee.y + 170 } // where the engine puts it back
+    const out = outcomeTo(drop.x, drop.y, { events: [event], penalty: 1, carryPoint: hazard, rest: hazard })
+    const client = fakeClient()
+    client.hit.mockResolvedValue(out as never)
+    const v = fakeViewer()
+    const { container } = await readyCam(client, v)
+    await aimAndHit(container)
+
+    const plan = v.latest().flight!
+    expect(plan.end).toEqual(out.result.end.pos)
+    expect(plan.rest).toEqual(hazard)
+    expect(plan.label).toBe(label)
+    expect(v.latest().putts).toBeNull()
+    // During the camera there is no map, so no ball is drawn at the hazard.
+    expect(container.querySelector('svg.holemap')).toBeNull()
+    expect(container.querySelector('circle.ball')).toBeNull()
+
+    v.finish()
+    const ball = container.querySelector('circle.ball')!
+    expect(Number(ball.getAttribute('cx'))).toBeCloseTo(drop.x)
+    expect(Number(ball.getAttribute('cy'))).toBeCloseTo(-drop.y)
+    expect(loadActiveRound()!.ball.pos).toEqual(drop)
+    expect(screen.getByTestId('stroke').textContent).toBe('3') // stroke plus penalty
+  })
+
+  it('hands the viewer no putts when the hole ends by pickup', async () => {
+    const hole = course.holes[0]
+    saveActiveRound({
+      ...newRound(course, profile, 4242), holeStrokes: 8,
+      ball: { pos: { x: hole.pin.x, y: hole.pin.y - 40 }, surface: 'fairway' },
+    })
+    const client = fakeClient()
+    client.hit.mockResolvedValue(outcomeTo(hole.pin.x, hole.pin.y - 8, { putts: 3 }) as never)
+    const v = fakeViewer()
+    const { container } = await readyCam(client, v)
+    await aimAndHit(container)
+    expect(v.latest().flight).not.toBeNull()
+    expect(v.latest().putts).toBeNull()
+    v.finish()
+    expect(screen.getByText('Picked up (10)')).toBeTruthy()
   })
 
   it('falls back to the map flow when the viewer is unsupported, with a once-only note', async () => {
