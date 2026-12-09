@@ -14,6 +14,10 @@ const FILL: Record<Surface, string> = {
   tee: 'var(--t-tee)', fairway: 'var(--t-fairway)', rough: 'var(--t-rough)', deep_rough: 'var(--t-deep-rough)',
   bunker: 'var(--t-bunker)', green: 'var(--t-green)', water: 'var(--t-water)', ob: 'var(--t-ob)', trees: 'var(--t-trees)',
 }
+/** Surfaces drawn with a pattern so they stay distinguishable at a glance. */
+const PATTERN: Partial<Record<Surface, string>> = {
+  trees: 'url(#pat-trees)', rough: 'url(#pat-rough)', fairway: 'url(#pat-fairway)',
+}
 const MARGIN = 35
 const MIN_SPAN = 90
 
@@ -93,9 +97,30 @@ export function HoleMap({ hole, ball, aim, onAim, flight, carry, snapshot }: Pro
       onClick={handle}
       onPointerMove={e => { if (e.buttons === 1) handle(e) }}
     >
-      <rect x={vb.minX - 1000} y={vb.minY - 1000} width={vb.w + 2000} height={vb.h + 2000} fill="var(--t-rough)" />
+      <defs>
+        {/* Tiles are in yards (userSpaceOnUse) so they scale with the zoom. */}
+        <pattern id="pat-trees" patternUnits="userSpaceOnUse" width="12" height="12">
+          <rect width="12" height="12" fill="var(--t-trees)" />
+          <circle cx="3.2" cy="3.4" r="3" fill="var(--t-trees-lite)" stroke="var(--t-trees-rim)" strokeWidth="0.8" />
+          <circle cx="9.2" cy="2.6" r="2.4" fill="var(--t-trees-lite)" stroke="var(--t-trees-rim)" strokeWidth="0.8" />
+          <circle cx="6.4" cy="8.6" r="3.2" fill="var(--t-trees-lite)" stroke="var(--t-trees-rim)" strokeWidth="0.8" />
+          <circle cx="11" cy="10.2" r="2" fill="var(--t-trees-lite)" stroke="var(--t-trees-rim)" strokeWidth="0.8" />
+          <circle cx="1" cy="10.6" r="2" fill="var(--t-trees-lite)" stroke="var(--t-trees-rim)" strokeWidth="0.8" />
+        </pattern>
+        <pattern id="pat-rough" patternUnits="userSpaceOnUse" width="4" height="4">
+          <rect width="4" height="4" fill="var(--t-rough)" />
+          <circle cx="1" cy="1" r="0.28" fill="var(--t-rough-dot)" />
+          <circle cx="3" cy="2.6" r="0.28" fill="var(--t-rough-dot)" />
+          <circle cx="1.8" cy="3.5" r="0.2" fill="var(--t-rough-dot)" />
+        </pattern>
+        <pattern id="pat-fairway" patternUnits="userSpaceOnUse" width="20" height="20" patternTransform="rotate(45)">
+          <rect width="20" height="20" fill="var(--t-fairway)" />
+          <rect width="20" height="10" fill="var(--t-fairway-stripe)" />
+        </pattern>
+      </defs>
+      <rect x={vb.minX - 1000} y={vb.minY - 1000} width={vb.w + 2000} height={vb.h + 2000} fill="url(#pat-rough)" />
       {hole.areas.map((a, i) => (
-        <polygon key={i} points={a.points.map(sv).join(' ')} fill={FILL[a.surface]} />
+        <polygon key={i} points={a.points.map(sv).join(' ')} fill={PATTERN[a.surface] ?? FILL[a.surface]} />
       ))}
       {carry !== undefined && carry > 0 && (
         <circle className="carry-ring" cx={ball.pos.x} cy={-ball.pos.y} r={carry}
@@ -132,7 +157,11 @@ export function HoleMap({ hole, ball, aim, onAim, flight, carry, snapshot }: Pro
         <polyline className="flight" points={flight.map(sv).join(' ')} pathLength={1}
           fill="none" stroke="#fff" strokeWidth={1.1 * unit} strokeLinecap="round" />
       )}
-      <circle className="ball" cx={ball.pos.x} cy={-ball.pos.y} r={1.8 * unit} fill="#fff" stroke="var(--ink)" strokeWidth={0.5 * unit} />
+      <g>
+        <ellipse className="ball-shadow" cx={ball.pos.x + 0.6 * unit} cy={-ball.pos.y + 1.4 * unit}
+          rx={2.2 * unit} ry={1.1 * unit} fill="var(--ink)" fillOpacity={0.3} />
+        <circle className="ball" cx={ball.pos.x} cy={-ball.pos.y} r={1.8 * unit} fill="#fff" stroke="var(--ink)" strokeWidth={0.5 * unit} />
+      </g>
     </svg>
   )
 }
