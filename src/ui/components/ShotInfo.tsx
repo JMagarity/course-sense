@@ -5,9 +5,9 @@ export const SURFACE_LABEL: Record<Surface, string> = {
   green: 'Green', water: 'Water', ob: 'Out of bounds', trees: 'Trees',
 }
 
-type Props = { par: number; hole: number; lie: Surface; toPin: number; stroke: number; liePower?: string | null }
+type Props = { par: number; hole: number; lie: Surface; toPin: number; stroke: number; liePower?: string | null; /** Yards to the placed aim marker; undefined until one is placed. */ toMark?: number }
 
-export function ShotInfo({ par, hole, lie, toPin, stroke, liePower }: Props) {
+export function ShotInfo({ par, hole, lie, toPin, stroke, liePower, toMark }: Props) {
   const cell = (label: string, value: string, testId?: string) => (
     <div className="info-cell" key={label}>
       <span className="label">{label}</span>
@@ -20,6 +20,7 @@ export function ShotInfo({ par, hole, lie, toPin, stroke, liePower }: Props) {
       {cell('Hole', String(hole))}
       {cell('Lie', liePower ?? SURFACE_LABEL[lie])}
       {cell('To pin', `${Math.round(toPin)} yd`)}
+      {cell('To mark', toMark === undefined ? '–' : `${Math.round(toMark)} yd`, 'to-mark')}
       {cell('Stroke', String(stroke), 'stroke')}
     </div>
   )

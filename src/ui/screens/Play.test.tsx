@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useEffect } from 'react'
 import { Play, resetShotCameraSession, type PlayClient } from './Play'
 import type { ShotViewerProps } from '../../scene3d/ShotViewer'
@@ -14,6 +14,8 @@ import type { PlayerProfile } from '../../engine/player'
 import type { ShotGrade } from '../../engine/evaluate'
 
 const course = loadCourse()
+/** Taps the first club on offer: nothing is picked for the player. */
+const pickClub = (name: RegExp = /^D/) => fireEvent.click(within(screen.getByRole('group', { name: 'Club' })).getByRole('button', { name }))
 const profile: PlayerProfile = {
   handicap: 12, carryOverrides: {}, mode: 'real',
   inBag: ['D', '3W', '5i', '7i', '9i', 'PW', 'SW', 'P'],
@@ -97,12 +99,58 @@ describe('Play', () => {
     return { svg, view }
   }
 
-  it('keeps Hit disabled until an aim is set', async () => {
+  it('keeps Hit disabled until a club is picked and an aim is set', async () => {
     const { svg } = await ready(fakeClient())
     const hit = screen.getByRole('button', { name: /^hit$/i }) as HTMLButtonElement
     expect(hit.disabled).toBe(true)
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    expect(hit.disabled).toBe(true) // aim but no club
+    pickClub()
     expect(hit.disabled).toBe(false)
+  })
+
+  it('keeps Hit disabled with a club but no aim', async () => {
+    await ready(fakeClient())
+    pickClub()
+    expect((screen.getByRole('button', { name: /^hit$/i }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('pre-selects no club, and a tapped club selects its first allowed swing', async () => {
+    await ready(fakeClient())
+    const clubs = within(screen.getByRole('group', { name: 'Club' })).getAllByRole('button')
+    expect(clubs.every(b => b.getAttribute('aria-pressed') === 'false')).toBe(true)
+    expect(screen.queryByRole('group', { name: 'Swing' })).toBeNull()
+    pickClub(/^7i/)
+    const swings = within(screen.getByRole('group', { name: 'Swing' })).getAllByRole('button')
+    expect(swings[0].getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('shows To mark as a dash until an aim is placed, then the yards to it', async () => {
+    const { svg } = await ready(fakeClient())
+    expect(screen.getByTestId('to-mark').textContent).toBe('–')
+    expect(screen.queryByText(/aim \d+ yd out/i)).toBeNull()
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    expect(screen.getByTestId('to-mark').textContent).toMatch(/^\d+ yd$/)
+  })
+
+  it('clears the club and the mark for the next shot', async () => {
+    const { svg } = await ready(fakeClient())
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
+    await waitFor(() => expect(screen.getByTestId('stroke').textContent).toBe('2'))
+    const clubs = within(screen.getByRole('group', { name: 'Club' })).getAllByRole('button')
+    expect(clubs.every(b => b.getAttribute('aria-pressed') === 'false')).toBe(true)
+    expect(screen.getByTestId('to-mark').textContent).toBe('–')
+  })
+
+  it('says how far a mishit went, before the landing sentence', async () => {
+    const { svg } = await ready(fakeClient(outcomeTo(0, 250, { events: ['mishit'], mishitFraction: 0.352 })))
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
+    await waitFor(() => expect(document.querySelector('.result-line')).toBeTruthy())
+    expect(document.querySelector('.result-line')!.textContent).toMatch(/^Mishit, 35% distance. Finished in the/)
   })
 
   it('hits with the stroke count, bumps the stroke and saves the round', async () => {
@@ -110,6 +158,7 @@ describe('Play', () => {
     const { svg } = await ready(client)
     expect(screen.getByTestId('stroke').textContent).toBe('1')
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
     await waitFor(() => expect(screen.getByTestId('stroke').textContent).toBe('2'))
     expect(client.hit).toHaveBeenCalledTimes(1)
@@ -124,6 +173,7 @@ describe('Play', () => {
     client.hit.mockResolvedValue(outcomeTo(hole.pin.x, hole.pin.y, { putts: 1 }))
     const { svg } = await ready(client)
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
     await waitFor(() => expect(client.loadHole).toHaveBeenCalledWith(1))
     expect(loadActiveRound()!.holeIndex).toBe(1)
@@ -140,6 +190,7 @@ describe('Play', () => {
   it('shows the feedback card after each shot by default', async () => {
     const { svg } = await ready(fakeClient())
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
     await waitFor(() => expect(screen.getByText(/^Best play./)).toBeTruthy())
   })
@@ -152,6 +203,7 @@ describe('Play', () => {
     })
     const { svg } = await ready(fakeClient())
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
     await waitFor(() => expect(screen.getByText('Picked up (10)')).toBeTruthy())
     expect(loadActiveRound()!.pickedUp[0]).toBe(true)
@@ -164,12 +216,14 @@ describe('Play', () => {
     client.hit.mockResolvedValueOnce(outcomeTo(0, 250) as never).mockResolvedValueOnce(sinkPutt(hole) as never)
     const { svg } = await ready(client)
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
     await waitFor(() => expect(screen.getByTestId('stroke').textContent).toBe('2'))
     expect(screen.queryByText(/^Best play./)).toBeNull()
     expect(screen.getByText(/held until the end of the hole/i)).toBeTruthy()
 
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
     // The result card comes first, without the held cards; Next hole opens the review.
     await waitFor(() => expect(screen.getByRole('button', { name: /next hole/i })).toBeTruthy())
@@ -193,6 +247,7 @@ describe('Play', () => {
     client.hit.mockResolvedValue(sinkPutt(last) as never)
     const { svg } = await ready(client)
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
     await waitFor(() => expect(screen.getByRole('button', { name: /see round summary/i })).toBeTruthy())
     expect(screen.getByText(/^Best play./)).toBeTruthy()
@@ -209,6 +264,7 @@ describe('Play', () => {
     client.hit.mockResolvedValue(sinkPutt(hole) as never)
     const { svg } = await ready(client)
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
     await waitFor(() => expect(screen.getByRole('button', { name: /next hole/i })).toBeTruthy())
     const diff = 2 - hole.par
@@ -234,31 +290,16 @@ describe('Play', () => {
     client.hit.mockResolvedValue(outcomeTo(0, 250) as never)
     const { svg } = await ready(client)
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
     await waitFor(() => expect(client.loadHole).toHaveBeenCalledWith(1))
     expect(screen.getByText('Picked up (10)')).toBeTruthy()
   })
 
-  it('defaults to the highest-loft wedge inside 50 yd: chip to 25 yd, pitch beyond', async () => {
-    const hole = course.holes[0]
-    const near = (yd: number): RoundState => ({
-      ...newRound(course, profile, 4242), holeStrokes: 2,
-      ball: { pos: { x: hole.pin.x, y: hole.pin.y - yd }, surface: 'fairway' },
-    })
-    saveActiveRound(near(20))
-    const a = await ready(fakeClient())
-    expect(screen.getByRole('button', { name: /^SW/ }).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByRole('button', { name: 'chip' }).getAttribute('aria-pressed')).toBe('true')
-    a.view.unmount()
-    saveActiveRound(near(40))
-    await ready(fakeClient())
-    expect(screen.getByRole('button', { name: /^SW/ }).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByRole('button', { name: 'pitch' }).getAttribute('aria-pressed')).toBe('true')
-  })
-
   it('shows the selected swing carry for a partial swing', async () => {
     const { svg } = await ready(fakeClient())
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub(/^7i/)
     fireEvent.click(screen.getByRole('button', { name: '3/4' }))
     expect(screen.getByText(/3\/4: carries \d+ yd/)).toBeTruthy()
   })
@@ -270,6 +311,7 @@ describe('Play', () => {
     client.hit.mockResolvedValue(sinkPutt(last) as never)
     const { svg } = await ready(client)
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
     await waitFor(() => expect(screen.getByRole('button', { name: /see round summary/i })).toBeTruthy())
     expect(loadHistory()).toHaveLength(1) // before "See round summary"
@@ -287,7 +329,7 @@ describe('Play', () => {
     expect(screen.getByText('Rough · ~95% distance')).toBeTruthy()
   })
 
-  it('shows the wind indicator on the map and a plays-like number in the club picker', async () => {
+  it('shows the wind indicator on the map and no plays-like text in the club picker', async () => {
     const r = newRound(course, profile, 4242, Date.now(), { wind: true })
     saveActiveRound(r)
     const mph = Math.round(windSpeed(roundWind(r, course.holes[0])))
@@ -295,7 +337,8 @@ describe('Play', () => {
     const ind = screen.getByTestId('wind-indicator')
     expect(ind.textContent).toBe(mph < 1 ? 'Calm' : `${mph} mph`)
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
-    expect(screen.getAllByText(/plays ~\d+/).length).toBeGreaterThan(0)
+    pickClub()
+    expect(screen.queryByText(/plays/i)).toBeNull()
   })
 
   it('shows no wind indicator when wind is off', async () => {
@@ -339,6 +382,7 @@ describe('Play with the shot camera', () => {
     const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
     vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: vb[2], height: vb[3] } as DOMRect)
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
   }
 
   async function aimAndHit(container: HTMLElement) {

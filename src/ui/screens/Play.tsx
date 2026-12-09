@@ -7,7 +7,7 @@ import { buildBag } from '../../engine/player'
 import { acknowledgeHole, applyShot, MAX_HOLE_STROKES, roundWind, type RoundState, type ShotRecord } from '../../engine/round'
 import { playsLike, type Wind } from '../../engine/wind'
 import { allowedSwings, carryForLie, type SimContext } from '../../engine/shot'
-import type { ClubId, Hole, ShotInput, Surface, Swing, Vec2 } from '../../engine/types'
+import type { Hole, ShotInput, Surface, Vec2 } from '../../engine/types'
 import type { ShotViewerProps, UnsupportedReason } from '../../scene3d/ShotViewer'
 import { loadActiveRound, loadSettings, saveActiveRound } from '../../storage'
 import type { EngineClient } from '../../worker/engineClient'
@@ -77,6 +77,13 @@ export function describeResult(record: ShotRecord, pin: Vec2, pickedUp = false):
 
 function describeLanding(record: ShotRecord, pin: Vec2): string {
   const { result } = record
+  const mishit = result.events.includes('mishit') && result.mishitFraction !== undefined
+    ? `Mishit, ${Math.round(result.mishitFraction * 100)}% distance. ` : ''
+  return mishit + describeEnd(record, pin)
+}
+
+function describeEnd(record: ShotRecord, pin: Vec2): string {
+  const { result } = record
   if (result.events.includes('water')) return 'Into the water: penalty stroke, dropped back on the line.'
   if (result.events.includes('ob')) return 'Out of bounds: penalty stroke, replay from the same spot.'
   if (result.putts !== undefined) {
@@ -90,25 +97,6 @@ function describeLanding(record: ShotRecord, pin: Vec2): string {
 function defaultFeedback({ record, hold }: FeedbackSlotProps): ReactNode {
   if (hold) return <p className="muted">Feedback is held until the end of the hole.</p>
   return <FeedbackCard grade={record.grade} hole={course.holes[record.hole]} from={record.from.pos} />
-}
-
-/** Highest loft first: the wedge to reach for around the green. */
-const WEDGE_LOFT_ORDER: ClubId[] = ['LW', 'SW', 'GW', 'PW']
-/** Up to this far from the pin the default short-game swing is a chip; beyond it, a pitch. */
-const CHIP_MAX_YDS = 25
-/** Inside this far from the pin the short-game swings are on offer. */
-const SHORT_GAME_YDS = 50
-
-function defaultChoice(options: ClubOption[], toPin: number): ClubChoice | null {
-  if (options.length === 0) return null
-  if (toPin <= SHORT_GAME_YDS) {
-    const swing: Swing = toPin <= CHIP_MAX_YDS ? 'chip' : 'pitch'
-    for (const club of WEDGE_LOFT_ORDER) {
-      if (options.some(o => o.club === club && o.swings.includes(swing))) return { club, swing }
-    }
-  }
-  const best = options.reduce((a, b) => (Math.abs(b.carryForLie - toPin) < Math.abs(a.carryForLie - toPin) ? b : a))
-  return { club: best.club, swing: best.swings[0] }
 }
 
 export function Play({ client, onExit, animate = true, renderFeedback = defaultFeedback, viewer: Viewer = LazyShotViewer }: Props) {
@@ -192,7 +180,6 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
       const swings = allowedSwings(ctx, ball, c.id)
       return swings.length ? [{
         club: c.id, swings, carryForLie: carryForLie(c, 'full', ball.surface),
-        playsLike: playsLike(c, 'full', ball.surface, aimBearing, wind),
       }] : []
     })
   }, [ctx, ball, aimBearing, wind])
@@ -236,7 +223,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
 
   const toPin = dist(ball.pos, hole.pin)
   const valid = choice && options.some(o => o.club === choice.club && o.swings.includes(choice.swing))
-  const sel = valid ? choice : defaultChoice(options, toPin)
+  const sel = valid ? choice : null
   const selClub = sel ? ctx.bag.clubs.find(c => c.id === sel.club) : undefined
   const shortSwing = sel?.swing === 'chip' || sel?.swing === 'pitch' || sel?.swing === 'lob'
   // The ring is how far the swing plays from this lie in this wind.
@@ -311,6 +298,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
         setRound(next)
         setLast(record)
         setAim(null)
+        setChoice(null)
         // The 2D flight only plays when the ball is still on this hole's map.
         if (map2d && animate && !next.holeEnd) setFlight(out.result.path)
       }
@@ -357,7 +345,8 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
       </div>
       <div className="play-panel stack">
         <ShotInfo par={hole.par} hole={hole.number} lie={ball.surface} toPin={toPin} stroke={round.holeStrokes + 1}
-          liePower={liePowerText(ball.surface, sel?.club ?? 'D')} />
+          liePower={liePowerText(ball.surface, sel?.club ?? 'D')}
+          toMark={aim ? dist(ball.pos, aim) : undefined} />
         <hr />
         {cameraNote && <p className="muted camera-note" role="status">{cameraNote}</p>}
         {loading && !error && <p className="muted" role="status">Walking to the tee…</p>}
@@ -367,11 +356,9 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
             <button onClick={() => { setAttempt(a => a + 1) }}>Try again</button>
           </div>
         )}
-        {sel && (
-          <ClubPicker options={options} value={sel} onChange={setChoice} disabled={busy || playing}
-            swingCarry={shortSwing && !aim ? undefined : ring} />
-        )}
-        <p className="muted aim-hint">{aim ? `Aim ${Math.round(dist(ball.pos, aim))} yd out.` : 'Tap the map to set your aim.'}</p>
+        <ClubPicker options={options} value={sel} onChange={setChoice} disabled={busy || playing}
+          swingCarry={shortSwing && !aim ? undefined : ring} />
+        {!aim && <p className="muted aim-hint">Tap the map to set your aim.</p>}
         <button className="primary" disabled={!aim || !sel || busy || loading || playing} onClick={onHit}>Hit</button>
         {last && !playing && (
           <div className="result">

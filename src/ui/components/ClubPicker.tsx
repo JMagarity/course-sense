@@ -1,11 +1,12 @@
 import type { ClubId, Swing } from '../../engine/types'
 
-export type ClubOption = { club: ClubId; swings: Swing[]; carryForLie: number; /** Wind-adjusted full-swing distance (yd). */ playsLike?: number }
+export type ClubOption = { club: ClubId; swings: Swing[]; carryForLie: number }
 export type ClubChoice = { club: ClubId; swing: Swing }
 
 type Props = {
   options: ClubOption[]
-  value: ClubChoice
+  /** Null until the player picks a club. */
+  value: ClubChoice | null
   onChange: (v: ClubChoice) => void
   disabled?: boolean
   /** Carry (yd) for the selected swing, shown when it is not a full swing. */
@@ -13,7 +14,7 @@ type Props = {
 }
 
 export function ClubPicker({ options, value, onChange, disabled, swingCarry }: Props) {
-  const current = options.find(o => o.club === value.club)
+  const current = value ? options.find(o => o.club === value.club) : undefined
   return (
     <div className="club-picker">
       <div className="clubs" role="group" aria-label="Club">
@@ -21,26 +22,23 @@ export function ClubPicker({ options, value, onChange, disabled, swingCarry }: P
           <button
             key={o.club}
             type="button"
-            className={o.club === value.club ? 'club selected' : 'club'}
-            aria-pressed={o.club === value.club}
+            className={o.club === value?.club ? 'club selected' : 'club'}
+            aria-pressed={o.club === value?.club}
             disabled={disabled}
             onClick={() => onChange({
               club: o.club,
-              swing: o.swings.includes(value.swing) ? value.swing : o.swings[0],
+              swing: value && o.swings.includes(value.swing) ? value.swing : o.swings[0],
             })}
           >
             <span className="club-name">{o.club}</span>
             <span className="club-carry">{Math.round(o.carryForLie)}</span>
-            {o.playsLike !== undefined && Math.round(o.playsLike) !== Math.round(o.carryForLie) && (
-              <span className="club-plays">plays ~{Math.round(o.playsLike)}</span>
-            )}
           </button>
         ))}
       </div>
-      {current && value.swing !== 'full' && swingCarry !== undefined && (
+      {value && current && value.swing !== 'full' && swingCarry !== undefined && (
         <p className="muted swing-carry">{value.club} {value.swing}: carries {Math.round(swingCarry)} yd</p>
       )}
-      {current && (
+      {value && current && (
         <div className="swings" role="group" aria-label="Swing">
           {current.swings.map(s => (
             <button
