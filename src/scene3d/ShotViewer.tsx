@@ -25,6 +25,7 @@ export type RendererLike = {
   setPixelRatio(n: number): void
   setSize(w: number, h: number, updateStyle?: boolean): void
   render(scene: THREE.Scene, camera: THREE.Camera): void
+  forceContextLoss?(): void
   dispose(): void
 }
 
@@ -65,6 +66,15 @@ export default function ShotViewer({ hole, wind, flight, putts, onDone, onUnsupp
   onUnsupportedRef.current = onUnsupported
   const skipRef = useRef<(() => void) | null>(null)
   const unsupportedCalled = useRef(false)
+  /** onDone fires at most once per mount, whatever the plans do. */
+  const doneRef = useRef(false)
+  const fireDone = () => {
+    if (doneRef.current) return
+    doneRef.current = true
+    onDoneRef.current()
+  }
+  const fireDoneRef = useRef(fireDone)
+  fireDoneRef.current = fireDone
   const [hud, setHud] = useState<{ label: string | null; putts: number }>({ label: null, putts: 0 })
 
   // Arrow relative to the way the shot is played (screen-up is the line of play).
@@ -92,6 +102,7 @@ export default function ShotViewer({ hole, wind, flight, putts, onDone, onUnsupp
       renderer = rendererFactory()
     } catch {
       if (!unsupportedCalled.current) { unsupportedCalled.current = true; onUnsupportedRef.current() }
+      fireDoneRef.current()
       return
     }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
@@ -162,6 +173,7 @@ export default function ShotViewer({ hole, wind, flight, putts, onDone, onUnsupp
 
     type State = { pos: Point3; mode: 'hold' | 'air' | 'ground' | 'putt' }
     const stateAt = (t: number): State => {
+      if (!flight && !putts) return { pos: startPos, mode: 'hold' }
       if (flight && t < F) {
         const s = flight.at(t)
         const mode = s.phase === 'hold' ? 'hold' : s.phase === 'flight' || s.phase === 'drop' ? 'air' : 'ground'
@@ -248,14 +260,34 @@ export default function ShotViewer({ hole, wind, flight, putts, onDone, onUnsupp
       if (finished) return
       finished = true
       cancelAnimationFrame(raf)
-      onDoneRef.current()
+      fireDoneRef.current()
     }
-    skipRef.current = () => {
-      if (finished) return
-      place(stateAt(total), total, 0, true)
-      finish()
+    const holding = !flight && !putts
+    if (!holding) {
+      skipRef.current = () => {
+        if (finished) return
+        place(stateAt(total), total, 0, true)
+        finish()
+      }
     }
 
+    if (doneRef.current) {
+      // A plan arriving after onDone is ignored: show its final state, play nothing.
+      place(stateAt(total), total, 0, true)
+      finished = true
+    } else if (holding) {
+      // Waiting for the result: hold behind the ball, never finish.
+      place(stateAt(0), 0, 0, true)
+      let lastH = performance.now()
+      const hold = () => {
+        const now = performance.now()
+        place(stateAt(0), 0, Math.min(0.1, (now - lastH) / 1000), false)
+        lastH = now
+        raf = requestAnimationFrame(hold)
+      }
+      raf = requestAnimationFrame(hold)
+      finished = false
+    } else {
     // Opening frame, then the loop.
     place(stateAt(0), 0, 0, true)
     const t0 = performance.now()
@@ -289,6 +321,7 @@ export default function ShotViewer({ hole, wind, flight, putts, onDone, onUnsupp
       raf = requestAnimationFrame(frame)
     }
     raf = requestAnimationFrame(frame)
+    }
 
     return () => {
       finished = true
@@ -298,6 +331,7 @@ export default function ShotViewer({ hole, wind, flight, putts, onDone, onUnsupp
       window.removeEventListener('resize', resize)
       disposeScene()
       for (const o of owned) o.dispose()
+      renderer.forceContextLoss?.()
       renderer.dispose()
       renderer.domElement.remove()
     }
@@ -311,7 +345,13 @@ export default function ShotViewer({ hole, wind, flight, putts, onDone, onUnsupp
   return (
     <div
       data-testid="shot-viewer"
+      role="button"
+      tabIndex={0}
+      aria-label="Skip shot"
       onClick={() => skipRef.current?.()}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); skipRef.current?.() }
+      }}
       style={{ position: 'relative', width: '100%', height: '100%', minHeight: 320, overflow: 'hidden', cursor: 'pointer', background: COLORS.skyBottom }}
     >
       <div ref={hostRef} style={fill} />

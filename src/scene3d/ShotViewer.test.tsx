@@ -17,6 +17,7 @@ function fakeRenderer() {
     setPixelRatio: vi.fn(),
     setSize: vi.fn(),
     render: vi.fn(),
+    forceContextLoss: vi.fn(),
     dispose: vi.fn(),
   }
 }
@@ -87,6 +88,59 @@ describe('ShotViewer', () => {
     expect(onDone).toHaveBeenCalledTimes(1)
     fireEvent.click(getByTestId('shot-viewer'))
     act(() => { vi.advanceTimersByTime(8000) })
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
+
+  const props = { hole: openFairwayHole, wind }
+
+  it('holds with no plan, then plays a plan that arrives and fires onDone once', () => {
+    setRendererFactory(fakeRenderer)
+    const onDone = vi.fn()
+    const { rerender, getByTestId } = render(<ShotViewer {...props} flight={null} putts={null} onDone={onDone} onUnsupported={vi.fn()} />)
+    act(() => { vi.advanceTimersByTime(5000) })
+    expect(onDone).not.toHaveBeenCalled()
+    fireEvent.click(getByTestId('shot-viewer'))
+    expect(onDone).not.toHaveBeenCalled()
+    rerender(<ShotViewer {...props} flight={flight} putts={null} onDone={onDone} onUnsupported={vi.fn()} />)
+    act(() => { vi.advanceTimersByTime(6000) })
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not fire again when a new plan object arrives after onDone', () => {
+    setRendererFactory(fakeRenderer)
+    const onDone = vi.fn()
+    const { rerender } = render(<ShotViewer {...props} flight={flight} putts={null} onDone={onDone} onUnsupported={vi.fn()} />)
+    act(() => { vi.advanceTimersByTime(6000) })
+    expect(onDone).toHaveBeenCalledTimes(1)
+    rerender(<ShotViewer {...props} flight={{ ...flight }} putts={null} onDone={onDone} onUnsupported={vi.fn()} />)
+    act(() => { vi.advanceTimersByTime(6000) })
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
+
+  it('never calls onDone if unmounted before the plan finishes', () => {
+    setRendererFactory(fakeRenderer)
+    const onDone = vi.fn()
+    const { unmount } = render(<ShotViewer {...props} flight={flight} putts={null} onDone={onDone} onUnsupported={vi.fn()} />)
+    act(() => { vi.advanceTimersByTime(500) })
+    unmount()
+    act(() => { vi.advanceTimersByTime(6000) })
+    expect(onDone).not.toHaveBeenCalled()
+  })
+
+  it('calls onUnsupported and onDone once each when the renderer cannot be made', () => {
+    setRendererFactory(() => { throw new Error('no gl') })
+    const onDone = vi.fn()
+    const onUnsupported = vi.fn()
+    render(<ShotViewer {...props} flight={flight} putts={null} onDone={onDone} onUnsupported={onUnsupported} />)
+    expect(onUnsupported).toHaveBeenCalledTimes(1)
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
+
+  it('skips on Enter', () => {
+    setRendererFactory(fakeRenderer)
+    const onDone = vi.fn()
+    const { getByLabelText } = render(<ShotViewer {...props} flight={flight} putts={null} onDone={onDone} onUnsupported={vi.fn()} />)
+    fireEvent.keyDown(getByLabelText('Skip shot'), { key: 'Enter' })
     expect(onDone).toHaveBeenCalledTimes(1)
   })
 
