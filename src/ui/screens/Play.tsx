@@ -341,7 +341,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
     <section className="play">
       <div className="play-map">
         {camera ? (
-          <div className="shot-camera">
+          <div className="shot-camera shot-camera-overlay">
             <Suspense fallback={<div className="shot-camera-loading" aria-hidden="true" />}>
               <Viewer key={camera.key} hole={camera.hole} wind={camera.wind} holdAt={camera.holdAt}
                 flight={camera.flight} putts={camera.putts}

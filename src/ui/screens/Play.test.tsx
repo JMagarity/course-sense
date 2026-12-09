@@ -626,6 +626,19 @@ describe('Play with the shot camera', () => {
     expect(v.state.mounts).toBe(2)
   })
 
+  it('plays the camera in the full-screen overlay container (full viewport on phones)', async () => {
+    const client = fakeClient()
+    const v = fakeViewer()
+    const { container } = await readyCam(client, v)
+    expect(container.querySelector('.shot-camera-overlay')).toBeNull()
+    await aimAndHit(container)
+    const overlay = screen.getByTestId('fake-viewer').closest('.shot-camera-overlay')
+    expect(overlay).not.toBeNull()
+    expect(overlay!.classList.contains('shot-camera')).toBe(true)
+    v.finish()
+    expect(container.querySelector('.shot-camera-overlay')).toBeNull() // back to the normal layout
+  })
+
   it('carries on when the viewer gives up before the result arrives', async () => {
     const client = fakeClient()
     const d = deferred<HitOutcome>()

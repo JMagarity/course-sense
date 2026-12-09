@@ -142,3 +142,7 @@ button.worst { width: 100%; text-align: left; border: 0; border-radius: 0; paddi
 .camera-note { margin: 0; }
 .hole-result { max-width: 36rem; }
 .hole-result-line { font-size: 1.6rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+/* On a phone the camera plays full screen, so it is in view after Hit (which sits below the map); tap anywhere skips. */
+@media (max-width: 700px) {
+  .shot-camera-overlay { position: fixed; inset: 0; z-index: 50; height: auto; background: var(--paper-deep); }
+}
