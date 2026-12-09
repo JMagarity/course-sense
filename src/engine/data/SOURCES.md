@@ -140,6 +140,6 @@ Controller rulings on `calibration.calibrate.test.ts` bands; no engine numbers c
 ## Wind (2026-12-08)
 Tunable rules of thumb, not measured data (constants in `wind.ts`).
 - Head/tail: about 1% of carry lost per mph of headwind, about half that (0.5%) gained per mph of tailwind. The common coaching rule is 1-2 clubs for 10-15 mph into the wind and less for downwind, so a 10 mph headwind costs about 10% and a 10 mph tailwind about 5%.
-- Crosswind: about 0.6 yd of drift per mph per 100 yd of carry (10 mph across a 150 yd shot is about 9 yd). Rule-of-thumb figures vary between roughly 0.5 and 1 yd per mph per 100 yd.
+- Crosswind: 0.4 yd of drift per mph per 100 yd of carry (10 mph across a 150 yd shot is about 6 yd). Rule-of-thumb figures run roughly 0.5-1 yd per mph per 100 yd; we started at 0.6 and lowered it to 0.4 in calibration (Task 4): with 0.6 the 0 hcp fairway band failed with wind on. The bands never move, so the constant did.
 - Ball-flight height scales both effects: a low chip or punch feels little wind, a high lob more (HEIGHT_FACTOR, my call).
-- Per-hole speed is normal(8, 4) mph clamped to 0-20, direction uniform, steady all hole (my call, typical club-golf breeze).
+- Per-hole speed is normal(5, 2.5) mph clamped to 0-20, direction uniform, steady all hole. We started at normal(8, 4) (a typical club-golf breeze, my call) and lowered it in calibration (Task 4): with 8/4 the 0 hcp fairway band still failed after the crosswind change. 5/2.5 keeps every band.
