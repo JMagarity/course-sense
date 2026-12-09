@@ -1,4 +1,6 @@
 import { dist, lineBlocked, pointInPolygon, surfaceAt } from '../engine/geometry'
+import { lieDistance } from '../engine/shot'
+import type { OptionEval } from '../engine/evaluate'
 import type { ClubId, Hole, ShotInput, Surface, Swing, Vec2 } from '../engine/types'
 import { SURFACE_LABEL } from './components/ShotInfo'
 
@@ -67,7 +69,7 @@ function greenCentre(hole: Hole): Vec2 {
 }
 
 /** The aim's role in the hole: where the player is trying to put the ball. */
-function aimLabel(shot: ShotInput, hole: Hole | undefined, from: Vec2 | undefined): string {
+export function aimLabel(shot: ShotInput, hole: Hole | undefined, from: Vec2 | undefined): string {
   if (!hole) return 'custom line'
   const { aim } = shot
   const toPin = dist(aim, hole.pin)
@@ -128,4 +130,48 @@ export function describeShots(shots: ShotInput[], hole?: Hole, from?: Vec2): str
   if (!hole) return names
   return names.map((n, i) =>
     names.filter(m => m === n).length > 1 ? `${n}, leaves ${Math.round(dist(shots[i].aim, hole.pin))} yd` : n)
+}
+
+/** Plain list of clubs: "PW", "PW or GW", "PW, GW or SW". */
+function joinClubs(clubs: ClubId[]): string {
+  if (clubs.length <= 1) return clubs.join('')
+  return `${clubs.slice(0, -1).join(', ')} or ${clubs[clubs.length - 1]}`
+}
+
+/** Aims this close (yd) are the same aim; values this close are the same value. */
+const MERGE_AIM_YDS = 1
+const MERGE_VALUE = 0.05
+
+/**
+ * The options table rows, with plays that are the same play merged into one row: same swing, aims
+ * within 1 yd, values within 0.05. A merged row is labelled by its clubs, "Chip at the pin (PW, GW or SW)".
+ */
+export function mergeRows(rows: OptionEval[], hole: Hole, from?: Vec2): { label: string; eval: OptionEval }[] {
+  const groups: OptionEval[][] = []
+  for (const r of rows) {
+    const g = groups.find(grp => {
+      const rep = grp[0]
+      return rep.shot.swing === r.shot.swing
+        && dist(rep.shot.aim, r.shot.aim) <= MERGE_AIM_YDS
+        && Math.abs(rep.value - r.value) <= MERGE_VALUE
+        && !grp.some(m => m.shot.club === r.shot.club)
+    })
+    if (g) g.push(r)
+    else groups.push([r])
+  }
+  const names = describeShots(groups.map(g => g[0].shot), hole, from)
+  return groups.map((g, i) => {
+    if (g.length === 1) return { label: names[i], eval: g[0] }
+    const rep = g[0].shot
+    const text = `${SWING_LABEL[rep.swing]} ${aimLabel(rep, hole, from)}`
+    const label = `${text.charAt(0).toUpperCase()}${text.slice(1)} (${joinClubs(g.map(m => m.shot.club))})`
+    return { label, eval: g[0] }
+  })
+}
+
+/** What the ball's lie costs a full swing: "Rough · ~95% distance". Null where the lie is clean. */
+export function liePowerText(surface: Surface, club: ClubId): string | null {
+  const d = lieDistance(surface, club)
+  if (d >= 1) return null
+  return `${SURFACE_LABEL[surface]} · ~${Math.round(d * 100)}% distance`
 }

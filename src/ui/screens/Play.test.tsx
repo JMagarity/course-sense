@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { Play, type PlayClient } from './Play'
 import { HoleMap, screenToYards } from '../components/HoleMap'
 import { loadCourse } from '../../course/course'
-import { newRound, type RoundState } from '../../engine/round'
+import { newRound, roundWind, type RoundState } from '../../engine/round'
+import { windSpeed } from '../../engine/wind'
 import { loadActiveRound, loadHistory, saveActiveRound, saveSettings } from '../../storage'
 import type { HitOutcome } from '../../worker/engineClient'
 import type { ShotResult } from '../../engine/shot'
@@ -263,5 +264,31 @@ describe('Play', () => {
     expect(loadHistory()).toHaveLength(1) // before "See summary"
     fireEvent.click(screen.getByRole('button', { name: /see summary/i }))
     expect(loadHistory()).toHaveLength(1) // still once
+  })
+
+  it('shows the lie power in the panel when the ball is in the rough', async () => {
+    const hole = course.holes[0]
+    saveActiveRound({
+      ...newRound(course, profile, 4242), holeStrokes: 1,
+      ball: { pos: { x: hole.tee.x, y: hole.tee.y + 150 }, surface: 'rough' },
+    })
+    await ready(fakeClient())
+    expect(screen.getByText('Rough · ~95% distance')).toBeTruthy()
+  })
+
+  it('shows the wind indicator on the map and a plays-like number in the club picker', async () => {
+    const r = newRound(course, profile, 4242, Date.now(), { wind: true })
+    saveActiveRound(r)
+    const mph = Math.round(windSpeed(roundWind(r, course.holes[0])))
+    const { svg } = await ready(fakeClient())
+    const ind = screen.getByTestId('wind-indicator')
+    expect(ind.textContent).toBe(mph < 1 ? 'Calm' : `${mph} mph`)
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    expect(screen.getAllByText(/plays ~\d+/).length).toBeGreaterThan(0)
+  })
+
+  it('shows no wind indicator when wind is off', async () => {
+    await ready(fakeClient())
+    expect(screen.queryByTestId('wind-indicator')).toBeNull()
   })
 })

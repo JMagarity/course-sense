@@ -66,6 +66,11 @@ function lieFor(surface: Surface, club: ClubId): Lie {
   }
 }
 
+/** Distance multiplier (1 = no loss) the lie imposes on a full swing with this club. */
+export function lieDistance(surface: Surface, club: ClubId): number {
+  return lieFor(surface, club).dist
+}
+
 /** Share of the club's roll that happens on the landing surface (full swings). */
 function rollFactor(surface: Surface): number {
   if (surface === 'fairway' || surface === 'tee') return 1

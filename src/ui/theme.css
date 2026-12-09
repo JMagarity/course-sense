@@ -125,3 +125,8 @@ button.worst { width: 100%; text-align: left; border: 0; border-radius: 0; paddi
 .setting input { width: 1.3rem; height: 1.3rem; margin-top: 0.15rem; accent-color: var(--accent); }
 .setting-name { font-family: var(--font-display); font-size: 1.15rem; display: block; }
 .block { display: block; font-size: 0.9rem; }
+
+/* wind and plays-like */
+.play-map { position: relative; }
+.wind-indicator { position: absolute; top: 0.5rem; right: 0.5rem; display: flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.5rem; background: var(--paper); border: 1px solid var(--rule); font-family: var(--font-display); font-size: 0.95rem; pointer-events: none; }
+.club-plays { font-size: 0.68rem; color: var(--accent); }

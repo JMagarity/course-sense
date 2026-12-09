@@ -5,9 +5,9 @@ export const SURFACE_LABEL: Record<Surface, string> = {
   green: 'Green', water: 'Water', ob: 'Out of bounds', trees: 'Trees',
 }
 
-type Props = { par: number; hole: number; lie: Surface; toPin: number; stroke: number }
+type Props = { par: number; hole: number; lie: Surface; toPin: number; stroke: number; liePower?: string | null }
 
-export function ShotInfo({ par, hole, lie, toPin, stroke }: Props) {
+export function ShotInfo({ par, hole, lie, toPin, stroke, liePower }: Props) {
   const cell = (label: string, value: string, testId?: string) => (
     <div className="info-cell" key={label}>
       <span className="label">{label}</span>
@@ -18,7 +18,7 @@ export function ShotInfo({ par, hole, lie, toPin, stroke }: Props) {
     <div className="shot-info" role="group" aria-label="Shot information">
       {cell('Par', String(par))}
       {cell('Hole', String(hole))}
-      {cell('Lie', SURFACE_LABEL[lie])}
+      {cell('Lie', liePower ?? SURFACE_LABEL[lie])}
       {cell('To pin', `${Math.round(toPin)} yd`)}
       {cell('Stroke', String(stroke), 'stroke')}
     </div>

@@ -21,13 +21,13 @@ describe('FeedbackCard', () => {
   it('renders the one-line comparison', () => {
     render(<FeedbackCard grade={grade()} {...props} />)
     expect(screen.getByText(
-      'Punch out to the fairway: 4.6 avg · Your 5-iron, full, at the pin: 5.3 avg → decision cost 0.7',
+      'Best: Punch out to the fairway, 4.6 expected strokes to finish · Yours: 5-iron, full, at the pin, 5.3 → decision cost 0.7',
     )).toBeTruthy()
   })
 
   it('says Best play when the cost is under 0.05', () => {
     render(<FeedbackCard grade={grade({ chosen: punch, decisionCost: 0.02 })} {...props} />)
-    expect(screen.getByText('Best play. Punch out to the fairway: 4.6 avg')).toBeTruthy()
+    expect(screen.getByText('Best play: Punch out to the fairway, 4.6 expected strokes to finish')).toBeTruthy()
     expect(screen.queryByText(/decision cost/)).toBeNull()
   })
 
@@ -36,6 +36,9 @@ describe('FeedbackCard', () => {
     expect(screen.queryByText(/Penalty %/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /details/i }))
     const table = screen.getByRole('table')
+    expect(within(table).getByText('Exp.')).toBeTruthy()
+    expect(screen.getByText('Expected strokes to finish the hole from here, for a golfer at your handicap.')).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/avg/i)
     expect(within(table).getByText('Penalty %')).toBeTruthy()
     expect(within(table).getByText('Green %')).toBeTruthy()
     const rows = within(table).getAllByRole('row')
@@ -61,11 +64,23 @@ describe('FeedbackCard labels', () => {
     const tee = { pos: { x: 0, y: 0 } }
     render(<FeedbackCard grade={grade({ best: a, chosen: b, top3: [a, b, five], decisionCost: 0.5 })} hole={hole} from={tee.pos} />)
     expect(screen.getByText(
-      'Driver, full, to the fairway, leaves 150 yd: 3.9 avg · Your Driver, full, to the fairway, leaves 140 yd: 4.4 avg → decision cost 0.5',
+      'Best: Driver, full, to the fairway, leaves 150 yd, 3.9 expected strokes to finish · Yours: Driver, full, to the fairway, leaves 140 yd, 4.4 → decision cost 0.5',
     )).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /details/i }))
     const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1)
     const names = rows.map(r => within(r).getAllByRole('cell')[0].textContent)
     expect(new Set(names).size).toBe(3)
+  })
+})
+
+describe('FeedbackCard merged rows', () => {
+  it('shows identical chip plays from different wedges as one row', () => {
+    const chip = (club: 'PW' | 'GW' | 'SW') => opt({ club, swing: 'chip', aim: hole.pin }, 2.8)
+    const [pw, gw, sw] = [chip('PW'), chip('GW'), chip('SW')]
+    render(<FeedbackCard grade={grade({ best: pw, chosen: pw, top3: [pw, gw, sw], decisionCost: 0 })} {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: /details/i }))
+    const rows = within(screen.getByRole('table')).getAllByRole('row')
+    expect(rows).toHaveLength(2)
+    expect(within(rows[1]).getByText('Chip at the pin (PW, GW or SW)')).toBeTruthy()
   })
 })

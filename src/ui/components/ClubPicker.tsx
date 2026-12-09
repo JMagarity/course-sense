@@ -1,6 +1,6 @@
 import type { ClubId, Swing } from '../../engine/types'
 
-export type ClubOption = { club: ClubId; swings: Swing[]; carryForLie: number }
+export type ClubOption = { club: ClubId; swings: Swing[]; carryForLie: number; /** Wind-adjusted full-swing distance (yd). */ playsLike?: number }
 export type ClubChoice = { club: ClubId; swing: Swing }
 
 type Props = {
@@ -31,6 +31,9 @@ export function ClubPicker({ options, value, onChange, disabled, swingCarry }: P
           >
             <span className="club-name">{o.club}</span>
             <span className="club-carry">{Math.round(o.carryForLie)}</span>
+            {o.playsLike !== undefined && Math.round(o.playsLike) !== Math.round(o.carryForLie) && (
+              <span className="club-plays">plays ~{Math.round(o.playsLike)}</span>
+            )}
           </button>
         ))}
       </div>

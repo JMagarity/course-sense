@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { loadCourse } from '../../course/course'
 import { dist } from '../../engine/geometry'
 import { buildBag } from '../../engine/player'
-import { applyShot, MAX_HOLE_STROKES, type RoundState, type ShotRecord } from '../../engine/round'
+import { applyShot, MAX_HOLE_STROKES, roundWind, type RoundState, type ShotRecord } from '../../engine/round'
+import { playsLike } from '../../engine/wind'
 import { allowedSwings, carryForLie, type SimContext } from '../../engine/shot'
 import type { ClubId, Surface, Swing, Vec2 } from '../../engine/types'
 import { loadActiveRound, loadSettings, saveActiveRound } from '../../storage'
@@ -12,6 +13,8 @@ import { HoleMap } from '../components/HoleMap'
 import { FeedbackCard } from '../components/FeedbackCard'
 import { HoleReview } from '../components/HoleReview'
 import { ShotInfo, SURFACE_LABEL } from '../components/ShotInfo'
+import { WindIndicator } from '../components/WindIndicator'
+import { liePowerText } from '../format'
 import { Scorecard } from './Scorecard'
 import { recordFinishedRound, Summary } from './Summary'
 
@@ -131,18 +134,32 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
 
   const hole = course.holes[Math.min(holeIndex, course.holes.length - 1)]
   const ball = round?.ball
-  const ctx = useMemo<SimContext | null>(
-    () => (profile ? { hole, bag: buildBag(profile), pressure: 1 } : null),
-    [hole, profile],
+  const windOn = round?.wind ?? false
+  const roundSeed = round?.seed ?? 0
+  // The hole's wind: the same one the engine worker plays the shot in (calm when wind is off).
+  const wind = useMemo(
+    () => roundWind({ wind: windOn, seed: roundSeed } as RoundState, hole),
+    [windOn, roundSeed, hole],
   )
+  const ctx = useMemo<SimContext | null>(
+    () => (profile ? { hole, bag: buildBag(profile), pressure: 1, wind } : null),
+    [hole, profile, wind],
+  )
+  // Bearing (0 is +y) of the aim, or of the pin before one is set.
+  const bx = ball ? (aim ?? hole.pin).x - ball.pos.x : 0
+  const by = ball ? (aim ?? hole.pin).y - ball.pos.y : 1
+  const aimBearing = Math.atan2(bx, by)
   const options = useMemo<ClubOption[]>(() => {
     if (!ctx || !ball) return []
     return ctx.bag.clubs.flatMap(c => {
       if (c.id === 'P') return []
       const swings = allowedSwings(ctx, ball, c.id)
-      return swings.length ? [{ club: c.id, swings, carryForLie: carryForLie(c, 'full', ball.surface) }] : []
+      return swings.length ? [{
+        club: c.id, swings, carryForLie: carryForLie(c, 'full', ball.surface),
+        playsLike: playsLike(c, 'full', ball.surface, aimBearing, wind),
+      }] : []
     })
-  }, [ctx, ball])
+  }, [ctx, ball, aimBearing, wind])
 
   if (!round || !ctx || !ball) {
     return (
@@ -167,8 +184,9 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
   const sel = valid ? choice : defaultChoice(options, toPin)
   const selClub = sel ? ctx.bag.clubs.find(c => c.id === sel.club) : undefined
   const shortSwing = sel?.swing === 'chip' || sel?.swing === 'pitch' || sel?.swing === 'lob'
+  // The ring is how far the swing plays from this lie in this wind.
   const ring = sel && selClub
-    ? carryForLie(selClub, sel.swing, ball.surface, aim ? dist(ball.pos, aim) : 0)
+    ? playsLike(selClub, sel.swing, ball.surface, aimBearing, wind, aim ? dist(ball.pos, aim) : 0)
     : undefined
 
   async function onHit() {
@@ -210,9 +228,11 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
     <section className="play">
       <div className="play-map">
         <HoleMap hole={hole} ball={ball} aim={aim} onAim={setAim} flight={flight} carry={ring} />
+        {round.wind && <WindIndicator wind={wind} holeUp={0} />}
       </div>
       <div className="play-panel stack">
-        <ShotInfo par={hole.par} hole={hole.number} lie={ball.surface} toPin={toPin} stroke={round.holeStrokes + 1} />
+        <ShotInfo par={hole.par} hole={hole.number} lie={ball.surface} toPin={toPin} stroke={round.holeStrokes + 1}
+          liePower={liePowerText(ball.surface, sel?.club ?? 'D')} />
         <hr />
         {loading && !error && <p className="muted" role="status">Walking to the tee…</p>}
         {error && (
