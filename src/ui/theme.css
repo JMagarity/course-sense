@@ -130,3 +130,11 @@ button.worst { width: 100%; text-align: left; border: 0; border-radius: 0; paddi
 .play-map { position: relative; }
 .wind-indicator { position: absolute; top: 0.5rem; right: 0.5rem; display: flex; align-items: center; gap: 0.35rem; padding: 0.2rem 0.5rem; background: var(--paper); border: 1px solid var(--rule); font-family: var(--font-display); font-size: 0.95rem; pointer-events: none; }
 .club-plays { font-size: 0.68rem; color: var(--accent); }
+
+/* shot camera and hole result */
+.shot-camera { position: relative; height: min(60vh, 560px); }
+@media (min-width: 900px) { .shot-camera { height: min(78vh, 760px); } }
+.shot-camera-loading { width: 100%; height: 100%; background: var(--paper-deep); }
+.camera-note { margin: 0; }
+.hole-result { max-width: 36rem; }
+.hole-result-line { font-size: 1.6rem; line-height: 1.2; font-variant-numeric: tabular-nums; }

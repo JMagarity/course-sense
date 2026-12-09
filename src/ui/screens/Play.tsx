@@ -1,17 +1,21 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import { cosmeticSeed, flightPlan, type FlightPlan } from '../../anim/flightPlan'
+import { puttPlan, type PuttPlan } from '../../anim/puttPlan'
 import { loadCourse } from '../../course/course'
 import { dist } from '../../engine/geometry'
 import { buildBag } from '../../engine/player'
-import { applyShot, MAX_HOLE_STROKES, roundWind, type RoundState, type ShotRecord } from '../../engine/round'
-import { playsLike } from '../../engine/wind'
+import { acknowledgeHole, applyShot, MAX_HOLE_STROKES, roundWind, type RoundState, type ShotRecord } from '../../engine/round'
+import { playsLike, type Wind } from '../../engine/wind'
 import { allowedSwings, carryForLie, type SimContext } from '../../engine/shot'
-import type { ClubId, Surface, Swing, Vec2 } from '../../engine/types'
+import type { ClubId, Hole, ShotInput, Surface, Swing, Vec2 } from '../../engine/types'
+import type { ShotViewerProps } from '../../scene3d/ShotViewer'
 import { loadActiveRound, loadSettings, saveActiveRound } from '../../storage'
 import type { EngineClient } from '../../worker/engineClient'
 import { ClubPicker, type ClubChoice, type ClubOption } from '../components/ClubPicker'
 import { HoleMap } from '../components/HoleMap'
 import { FeedbackCard } from '../components/FeedbackCard'
 import { HoleReview } from '../components/HoleReview'
+import { HoleResultCard } from '../components/HoleResultCard'
 import { ShotInfo, SURFACE_LABEL } from '../components/ShotInfo'
 import { WindIndicator } from '../components/WindIndicator'
 import { liePowerText } from '../format'
@@ -29,10 +33,37 @@ type Props = {
   /** Run the flight animation (default true); tests switch it off. */
   animate?: boolean
   renderFeedback?: (p: FeedbackSlotProps) => ReactNode
+  /** The 3D shot camera (default: the lazily loaded ShotViewer); tests pass a fake. */
+  viewer?: ComponentType<ShotViewerProps>
 }
 
 const FLIGHT_MS = 1100
 const course = loadCourse()
+
+/** Stands in when the 3D chunk can't be loaded (e.g. offline without it cached): the camera turns off. */
+function ViewerUnavailable({ onUnsupported }: ShotViewerProps) {
+  const fired = useRef(false)
+  useEffect(() => {
+    if (fired.current) return
+    fired.current = true
+    onUnsupported()
+  })
+  return null
+}
+
+// The 3D code (three.js) stays in its own chunk, loaded on the first shot.
+const LazyShotViewer = lazy<ComponentType<ShotViewerProps>>(() =>
+  import('../../scene3d/ShotViewer').catch(() => ({ default: ViewerUnavailable })))
+
+/** The camera failed on this device: off for the rest of the session (until reload). */
+let cameraUnavailable = false
+/** Test hook: forget a session's camera failure. */
+export function resetShotCameraSession(): void { cameraUnavailable = false }
+
+export const CAMERA_OFF_NOTE = "Shot camera isn't available on this device; turned off."
+
+/** The shot camera on screen: the hole and wind it was hit in, and its plans once the result is in. */
+type Camera = { key: number; hole: Hole; wind: Wind; holdAt: Vec2; flight: FlightPlan | null; putts: PuttPlan | null }
 
 /** One plain line describing where a shot ended up. */
 export function describeResult(record: ShotRecord, pin: Vec2, pickedUp = false): string {
@@ -76,19 +107,7 @@ function defaultChoice(options: ClubOption[], toPin: number): ClubChoice | null 
   return { club: best.club, swing: best.swings[0] }
 }
 
-const toParText = (n: number) => (n === 0 ? 'E' : n > 0 ? `+${n}` : `−${Math.abs(n)}`)
-
-/** One line for a hole just completed: "Hole 4: 5 (+1) · Round +3", or "Hole 4: P (10)" when picked up. */
-export function describeHoleResult(round: RoundState, holeIndex: number): string | null {
-  const score = round.scores[holeIndex]
-  if (score === null || score === undefined) return null
-  const n = course.holes[holeIndex].number
-  if (round.pickedUp[holeIndex]) return `Hole ${n}: P (${score})`
-  const toPar = round.scores.reduce<number>((acc, sc, i) => (sc === null ? acc : acc + sc - course.holes[i].par), 0)
-  return `Hole ${n}: ${score} (${toParText(score - course.holes[holeIndex].par)}) · Round ${toParText(toPar)}`
-}
-
-export function Play({ client, onExit, animate = true, renderFeedback = defaultFeedback }: Props) {
+export function Play({ client, onExit, animate = true, renderFeedback = defaultFeedback, viewer: Viewer = LazyShotViewer }: Props) {
   const [round, setRound] = useState<RoundState | null>(() => loadActiveRound())
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -101,8 +120,19 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
   const [flight, setFlight] = useState<Vec2[] | undefined>(undefined)
   const [attempt, setAttempt] = useState(0)
   const [showCard, setShowCard] = useState(false)
+  const settings = useMemo(() => loadSettings(), [])
+  const hold = settings.holdFeedback
+  const [cameraOn, setCameraOn] = useState(() => settings.shotCamera && !cameraUnavailable)
+  const [cameraNote, setCameraNote] = useState(false)
+  const [camera, setCamera] = useState<Camera | null>(null)
   const initRef = useRef<Promise<void> | null>(null)
-  const hold = useMemo(() => loadSettings().holdFeedback, [])
+  /** A shot is between Hit and its result: a second tap is ignored even before React re-renders. */
+  const hitting = useRef(false)
+  /** Key of the viewer on screen (0: none). Callbacks from any other mount are stale and ignored. */
+  const cameraKey = useRef(0)
+  const cameraSeq = useRef(0)
+  /** Shows the shot's result once the camera is done; null until the result is in. */
+  const pending = useRef<((map2d: boolean) => void) | null>(null)
 
   const finished = round?.finished ?? false
   const holeIndex = round?.holeIndex ?? 0
@@ -177,6 +207,25 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
     )
   }
 
+  // A completed hole waits on its result card (also after a reload) until Next.
+  const ended = round.holeEnd
+  if (ended && !camera) {
+    const endRecord = round.shots.filter(r => r.hole === ended.holeIndex).at(-1)
+    const onNext = () => {
+      const ack = acknowledgeHole(round)
+      saveActiveRound(ack)
+      setRound(ack)
+      setLast(null)
+      setFlight(undefined)
+      if (hold) setReview(ack.shots.filter(r => r.hole === ended.holeIndex))
+    }
+    return (
+      <HoleResultCard round={round} holeIndex={ended.holeIndex} putts={endRecord?.result.putts}
+        last={round.finished} onNext={onNext}
+        feedback={hold || !endRecord ? null : renderFeedback({ record: endRecord, round, hold: false })} />
+    )
+  }
+
   if (round.finished) return <Summary round={round} course={course} onDone={onExit} />
 
   const toPin = dist(ball.pos, hole.pin)
@@ -189,51 +238,110 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
     ? playsLike(selClub, sel.swing, ball.surface, aimBearing, wind, aim ? dist(ball.pos, aim) : 0)
     : undefined
 
+  function closeCamera() {
+    cameraKey.current = 0
+    pending.current = null
+    setCamera(null)
+  }
+
+  /** The viewer finished (or was skipped): show the result it was playing. Only once per shot. */
+  function onCameraDone(key: number) {
+    const show = pending.current
+    if (cameraKey.current !== key || !show) return
+    closeCamera()
+    show(false)
+  }
+
+  /** No WebGL, or too slow: camera off for the session, and the shot carries on in the map flow. */
+  function onCameraUnsupported(key: number) {
+    if (!cameraUnavailable) {
+      cameraUnavailable = true
+      setCameraNote(true)
+    }
+    setCameraOn(false)
+    if (cameraKey.current !== key) return
+    const show = pending.current
+    closeCamera()
+    // Without a result yet, onHit sees the camera gone and shows it when it arrives.
+    show?.(true)
+  }
+
   async function onHit() {
-    if (!round || !aim || !sel || busy || loading) return
+    if (!round || !aim || !sel || hitting.current || busy || loading || camera) return
+    hitting.current = true
     const from = round.ball
+    const shotHole = hole
+    const shot: ShotInput = { club: sel.club, swing: sel.swing, aim }
+    const key = animate && cameraOn ? ++cameraSeq.current : 0
+    if (key) {
+      // Up at once: the viewer holds behind the ball while the worker plays the shot.
+      cameraKey.current = key
+      pending.current = null
+      setCamera({ key, hole: shotHole, wind, holdAt: from.pos, flight: null, putts: null })
+    }
     setBusy(true)
     setError(null)
     try {
-      const out = await client.hit(from, { club: sel.club, swing: sel.swing, aim }, round.holeStrokes)
+      const out = await client.hit(from, shot, round.holeStrokes)
       const record: ShotRecord = {
-        hole: round.holeIndex, from, shot: { club: sel.club, swing: sel.swing, aim },
-        result: out.result, grade: out.grade, category: out.category,
+        hole: round.holeIndex, from, shot, result: out.result, grade: out.grade, category: out.category,
       }
       const next = applyShot(round, course, record)
       saveActiveRound(next)
       // Record at once: a finished round must reach history even if the summary is never opened.
       if (next.finished) recordFinishedRound(next, course)
-      setRound(next)
-      setLast(record)
-      setAim(null)
-      // Hole over: with held feedback, read every card for the hole now. Without it, the only
-      // card not yet seen is the last shot of the round, which would otherwise skip to the summary.
-      if (next.holeIndex !== round.holeIndex || next.finished) {
-        if (hold) setReview(next.shots.filter(r => r.hole === round.holeIndex))
-        else if (next.finished) setReview([record])
+      const show = (map2d: boolean) => {
+        setRound(next)
+        setLast(record)
+        setAim(null)
+        // The 2D flight only plays when the ball is still on this hole's map.
+        if (map2d && animate && !next.holeEnd) setFlight(out.result.path)
       }
-      if (animate && next.holeIndex === round.holeIndex) setFlight(out.result.path)
+      if (key && cameraKey.current === key) {
+        const n = out.result.putts
+        const putts = n !== undefined
+          ? puttPlan(out.result.end.pos, shotHole.pin, Math.min(4, Math.max(1, n)) as 1 | 2 | 3 | 4,
+            round.profile.handicap, cosmeticSeed(round.seed, shotHole.number, round.holeStrokes + 1))
+          : null
+        pending.current = show
+        setCamera(c => (c && c.key === key ? { ...c, flight: flightPlan(from.pos, shot, out.result), putts } : c))
+      } else {
+        show(true)
+      }
     } catch (e) {
+      if (key && cameraKey.current === key) closeCamera()
       setError(e instanceof Error ? e.message : 'The shot could not be played.')
     } finally {
+      hitting.current = false
       setBusy(false)
     }
   }
 
-  // A hole just completed with feedback not held: say how it went (held feedback reads it on the review screen).
-  const holeResult = last && !hold && last.hole !== round.holeIndex ? describeHoleResult(round, last.hole) : null
+  const playing = camera !== null
 
   return (
     <section className="play">
       <div className="play-map">
-        <HoleMap hole={hole} ball={ball} aim={aim} onAim={setAim} flight={flight} carry={ring} />
-        {round.wind && <WindIndicator wind={wind} holeUp={0} />}
+        {camera ? (
+          <div className="shot-camera">
+            <Suspense fallback={<div className="shot-camera-loading" aria-hidden="true" />}>
+              <Viewer key={camera.key} hole={camera.hole} wind={camera.wind} holdAt={camera.holdAt}
+                flight={camera.flight} putts={camera.putts}
+                onDone={() => onCameraDone(camera.key)} onUnsupported={() => onCameraUnsupported(camera.key)} />
+            </Suspense>
+          </div>
+        ) : (
+          <>
+            <HoleMap hole={hole} ball={ball} aim={aim} onAim={setAim} flight={flight} carry={ring} />
+            {round.wind && <WindIndicator wind={wind} holeUp={0} />}
+          </>
+        )}
       </div>
       <div className="play-panel stack">
         <ShotInfo par={hole.par} hole={hole.number} lie={ball.surface} toPin={toPin} stroke={round.holeStrokes + 1}
           liePower={liePowerText(ball.surface, sel?.club ?? 'D')} />
         <hr />
+        {cameraNote && <p className="muted camera-note" role="status">{CAMERA_OFF_NOTE}</p>}
         {loading && !error && <p className="muted" role="status">Walking to the tee…</p>}
         {error && (
           <div className="warnings" role="alert">
@@ -242,16 +350,15 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
           </div>
         )}
         {sel && (
-          <ClubPicker options={options} value={sel} onChange={setChoice} disabled={busy}
+          <ClubPicker options={options} value={sel} onChange={setChoice} disabled={busy || playing}
             swingCarry={shortSwing && !aim ? undefined : ring} />
         )}
         <p className="muted aim-hint">{aim ? `Aim ${Math.round(dist(ball.pos, aim))} yd out.` : 'Tap the map to set your aim.'}</p>
-        <button className="primary" disabled={!aim || !sel || busy || loading} onClick={onHit}>Hit</button>
-        {last && (
+        <button className="primary" disabled={!aim || !sel || busy || loading || playing} onClick={onHit}>Hit</button>
+        {last && !playing && (
           <div className="result">
             <p className="result-line">{describeResult(last, course.holes[last.hole].pin, round.pickedUp[last.hole])}</p>
-            {holeResult && <p className="hole-result">{holeResult}</p>}
-            {(!hold || last.hole === round.holeIndex) && renderFeedback({ record: last, round, hold })}
+            {renderFeedback({ record: last, round, hold })}
           </div>
         )}
         <button type="button" className="link" aria-expanded={showCard} onClick={() => setShowCard(v => !v)}>

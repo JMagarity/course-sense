@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import type { FlightPlan, Point3 } from '../anim/flightPlan'
 import type { PuttPlan } from '../anim/puttPlan'
 import { screenScale } from '../anim/scale'
-import type { Hole } from '../engine/types'
+import type { Hole, Vec2 } from '../engine/types'
 import { windSpeed, type Wind } from '../engine/wind'
 import { buildScene } from './buildScene'
 import { BALL_MIN_PX, BALL_R, COLORS, FLAG_H, FLAG_MIN_PX, FOV } from './style'
@@ -14,6 +14,8 @@ export type ShotViewerProps = {
   wind: Wind
   flight: FlightPlan | null
   putts: PuttPlan | null
+  /** Where the ball sits while the viewer holds for a plan (default: the tee). */
+  holdAt?: Vec2
   onDone: () => void
   onUnsupported: () => void
 }
@@ -57,11 +59,14 @@ const chip: React.CSSProperties = {
   font: '600 13px/1.2 system-ui, sans-serif', textShadow: '0 1px 2px rgba(0,0,0,.45)', pointerEvents: 'none',
 }
 
-export default function ShotViewer({ hole, wind, flight, putts, onDone, onUnsupported }: ShotViewerProps) {
+export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, onUnsupported }: ShotViewerProps) {
   const supported = useMemo(() => canUseWebGL(), [])
   const hostRef = useRef<HTMLDivElement>(null)
   const onDoneRef = useRef(onDone)
   const onUnsupportedRef = useRef(onUnsupported)
+  // Read when the scene is (re)built; a new holdAt object alone never restarts it.
+  const holdAtRef = useRef(holdAt)
+  holdAtRef.current = holdAt
   onDoneRef.current = onDone
   onUnsupportedRef.current = onUnsupported
   const skipRef = useRef<(() => void) | null>(null)
@@ -79,9 +84,9 @@ export default function ShotViewer({ hole, wind, flight, putts, onDone, onUnsupp
 
   // Arrow relative to the way the shot is played (screen-up is the line of play).
   const play = useMemo<V2>(() => {
-    const from = flight?.at(0).pos ?? hole.tee
+    const from = flight?.at(0).pos ?? holdAt ?? hole.tee
     return unit(from, flight?.rest ?? hole.pin, unit(hole.tee, hole.pin, { x: 0, y: 1 }))
-  }, [flight, hole])
+  }, [flight, hole, holdAt])
   const mph = windSpeed(wind)
   const calm = mph < 1
   const arrow = (Math.atan2(wind.x * play.y - wind.y * play.x, wind.x * play.x + wind.y * play.y) * 180) / Math.PI
@@ -155,7 +160,8 @@ export default function ShotViewer({ hole, wind, flight, putts, onDone, onUnsupp
     const puttStart = F + (putts ? PUTT_GAP : 0)
     const playEnd = puttStart + P
     const total = playEnd + END_HOLD
-    const startPos: Point3 = flight ? flight.at(0).pos : putts ? putts.at(0) : { x: hole.tee.x, y: hole.tee.y, z: 0 }
+    const rest0 = holdAtRef.current ?? hole.tee
+    const startPos: Point3 = flight ? flight.at(0).pos : putts ? putts.at(0) : { x: rest0.x, y: rest0.y, z: 0 }
     const dir0 = unit(startPos, flight?.rest ?? hole.pin, unit(hole.tee, hole.pin, { x: 0, y: 1 }))
     let puttDir: V2 = dir0
 

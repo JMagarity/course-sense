@@ -106,6 +106,16 @@ describe('ShotViewer', () => {
     expect(onDone).toHaveBeenCalledTimes(1)
   })
 
+  it('holds behind holdAt (the ball) rather than the tee when given', () => {
+    const r = fakeRenderer()
+    setRendererFactory(() => r)
+    render(<ShotViewer {...props} holdAt={{ x: 0, y: 200 }} flight={null} putts={null} onDone={vi.fn()} onUnsupported={vi.fn()} />)
+    const camera = r.render.mock.calls[0][1] as { position: { x: number; y: number; z: number } }
+    // 14 yd behind the ball on the line to the pin: world z is -(200 - 14).
+    expect(camera.position.x).toBeCloseTo(0)
+    expect(camera.position.z).toBeCloseTo(-186)
+  })
+
   it('does not fire again when a new plan object arrives after onDone', () => {
     setRendererFactory(fakeRenderer)
     const onDone = vi.fn()

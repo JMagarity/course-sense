@@ -10,7 +10,7 @@ import { bestOption } from '../engine/evaluate'
 import { makeRng } from '../engine/rng'
 import { GRID_SEED } from '../engine/calibration'
 import type { ValueGrid } from '../engine/valueGrid'
-import { loadActiveRound, loadHistory, saveActiveRound, saveProfile } from '../storage'
+import { defaultSettings, loadActiveRound, loadHistory, saveActiveRound, saveProfile, saveSettings } from '../storage'
 import { EngineClient } from '../worker/engineClient'
 import { handleMessage } from '../worker/engine.worker'
 import type { WorkerOut } from '../worker/messages'
@@ -54,6 +54,8 @@ beforeEach(() => {
   localStorage.clear()
   gridCache.clear()
   saveProfile(profile)
+  // The full round runs with the shot camera off (the 2D map flow); Play.test covers the camera.
+  saveSettings({ ...defaultSettings(), shotCamera: false })
   saveActiveRound(newRound(course, profile, SEED))
 })
 afterEach(cleanup)
@@ -66,8 +68,11 @@ describe('a full round through the App', () => {
     let shots = 0
 
     for (let guard = 0; guard < 400; guard++) {
+      // Each hole ends on its result card: Next hole, or the summary after the last.
+      if (screen.queryByRole('button', { name: /see round summary/i })) break
+      const nextHole = screen.queryByRole('button', { name: /^next hole$/i })
+      if (nextHole) { fireEvent.click(nextHole); continue }
       await waitFor(() => expect(screen.queryByText(/walking to the tee/i)).toBeNull(), { timeout: 60_000 })
-      if (screen.queryByRole('button', { name: /see summary/i })) break
 
       const round = loadActiveRound()!
       const hole = course.holes[round.holeIndex]
@@ -95,10 +100,10 @@ describe('a full round through the App', () => {
         expect(r && `${r.holeIndex}:${r.holeStrokes}` !== before || r?.finished).toBeTruthy()
       }, { timeout: 60_000 })
       shots++
-      if (loadActiveRound()?.finished) break
+      if (loadActiveRound()?.holeEnd) await screen.findByRole('button', { name: /^next hole$|see round summary/i })
     }
 
-    fireEvent.click(await screen.findByRole('button', { name: /see summary/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /see round summary/i }))
     expect(await screen.findByText(/round complete/i)).toBeTruthy()
     expect(Number(screen.getByTestId('score').textContent)).toBeGreaterThan(50)
     expect(loadHistory()).toHaveLength(1)

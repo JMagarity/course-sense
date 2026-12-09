@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { Play, type PlayClient } from './Play'
+import { useEffect } from 'react'
+import { Play, resetShotCameraSession, type PlayClient } from './Play'
+import type { ShotViewerProps } from '../../scene3d/ShotViewer'
 import { HoleMap, screenToYards } from '../components/HoleMap'
 import { loadCourse } from '../../course/course'
-import { newRound, roundWind, type RoundState } from '../../engine/round'
+import { applyShot, newRound, roundWind, type RoundState, type ShotRecord } from '../../engine/round'
 import { windSpeed } from '../../engine/wind'
 import { loadActiveRound, loadHistory, saveActiveRound, saveSettings } from '../../storage'
 import type { HitOutcome } from '../../worker/engineClient'
@@ -37,6 +39,7 @@ function fakeClient(outcome: HitOutcome = outcomeTo(0, 250)) {
 
 beforeEach(() => {
   localStorage.clear()
+  resetShotCameraSession()
   saveActiveRound(newRound(course, profile, 4242))
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
@@ -150,7 +153,7 @@ describe('Play', () => {
     const { svg } = await ready(fakeClient())
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
-    await waitFor(() => expect(screen.getByText(/picked up/i, { selector: '.result-line' })).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Picked up (10)')).toBeTruthy())
     expect(loadActiveRound()!.pickedUp[0]).toBe(true)
   })
 
@@ -168,7 +171,12 @@ describe('Play', () => {
 
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
-    await waitFor(() => expect(screen.getByText(/hole 1 complete/i)).toBeTruthy())
+    // The result card comes first, without the held cards; Next hole opens the review.
+    await waitFor(() => expect(screen.getByRole('button', { name: /next hole/i })).toBeTruthy())
+    expect(screen.getByText(/^1 putt · 3 /)).toBeTruthy()
+    expect(screen.queryByText(/^Best play./)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /next hole/i }))
+    expect(screen.getByText(/hole 1 complete/i)).toBeTruthy()
     expect(screen.getByText('Shot 1 of 2')).toBeTruthy()
     expect(screen.getByText(/^Best play./)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /next shot/i }))
@@ -178,7 +186,7 @@ describe('Play', () => {
     expect(screen.queryByText(/hole 1 complete/i)).toBeNull()
   })
 
-  it('finishing the round shows the last card, then the summary, and records history once', async () => {
+  it('finishing the round shows the result card with the last feedback, then the summary, and records history once', async () => {
     const last = course.holes[17]
     saveActiveRound({ ...newRound(course, profile, 4242), holeIndex: 17, ball: { pos: last.tee, surface: 'tee' } })
     const client = fakeClient()
@@ -186,9 +194,10 @@ describe('Play', () => {
     const { svg } = await ready(client)
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
-    await waitFor(() => expect(screen.getByRole('button', { name: /see summary/i })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('button', { name: /see round summary/i })).toBeTruthy())
     expect(screen.getByText(/^Best play./)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /see summary/i }))
+    expect(screen.getByText(/^1 putt · 2 /)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /see round summary/i }))
     expect(screen.getByText(/round complete/i)).toBeTruthy()
     expect(loadHistory()).toHaveLength(1)
     expect(loadActiveRound()).toBeNull()
@@ -201,10 +210,12 @@ describe('Play', () => {
     const { svg } = await ready(client)
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
-    await waitFor(() => expect(client.loadHole).toHaveBeenCalledWith(1))
+    await waitFor(() => expect(screen.getByRole('button', { name: /next hole/i })).toBeTruthy())
     const diff = 2 - hole.par
     const par = diff === 0 ? 'E' : diff > 0 ? `+${diff}` : `−${-diff}`
-    expect(screen.getByText(`Hole 1: 2 (${par}) · Round ${par}`)).toBeTruthy()
+    expect(screen.getByText(`1 putt · 2 (${par}) · Round ${par}`)).toBeTruthy()
+    expect(screen.getByText(/^Best play./)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /next hole/i }))
     expect(screen.queryByRole('table', { name: /scorecard/i })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Scorecard' }))
     const card = screen.getByRole('table', { name: /scorecard/i })
@@ -225,7 +236,7 @@ describe('Play', () => {
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
     await waitFor(() => expect(client.loadHole).toHaveBeenCalledWith(1))
-    expect(screen.getByText('Hole 1: P (10)')).toBeTruthy()
+    expect(screen.getByText('Picked up (10)')).toBeTruthy()
   })
 
   it('defaults to the highest-loft wedge inside 50 yd: chip to 25 yd, pitch beyond', async () => {
@@ -260,9 +271,9 @@ describe('Play', () => {
     const { svg } = await ready(client)
     fireEvent.click(svg, { clientX: 50, clientY: 50 })
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
-    await waitFor(() => expect(screen.getByRole('button', { name: /see summary/i })).toBeTruthy())
-    expect(loadHistory()).toHaveLength(1) // before "See summary"
-    fireEvent.click(screen.getByRole('button', { name: /see summary/i }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /see round summary/i })).toBeTruthy())
+    expect(loadHistory()).toHaveLength(1) // before "See round summary"
+    fireEvent.click(screen.getByRole('button', { name: /see round summary/i }))
     expect(loadHistory()).toHaveLength(1) // still once
   })
 
@@ -290,5 +301,284 @@ describe('Play', () => {
   it('shows no wind indicator when wind is off', async () => {
     await ready(fakeClient())
     expect(screen.queryByTestId('wind-indicator')).toBeNull()
+  })
+})
+
+describe('Play with the shot camera', () => {
+  /** A stand-in for the 3D viewer: records every render's props and lets the test finish or fail it. */
+  function fakeViewer() {
+    const props: ShotViewerProps[] = []
+    const state = { mounts: 0 }
+    function Viewer(p: ShotViewerProps) {
+      props.push(p)
+      useEffect(() => { state.mounts++ }, [])
+      return <div data-testid="fake-viewer" />
+    }
+    const latest = () => props[props.length - 1]
+    return {
+      Viewer, props, state, latest,
+      finish: () => act(() => { latest().onDone() }),
+      unsupported: () => act(() => { latest().onUnsupported() }),
+    }
+  }
+
+  function deferred<T>() {
+    let resolve!: (v: T) => void
+    const promise = new Promise<T>(r => { resolve = r })
+    return { promise, resolve }
+  }
+
+  async function readyCam(client: PlayClient, v: ReturnType<typeof fakeViewer>) {
+    const view = render(<Play client={client} onExit={() => {}} viewer={v.Viewer} />)
+    await waitFor(() => expect(screen.queryByText(/walking to the tee/i)).toBeNull())
+    return view
+  }
+
+  function aimAt(container: HTMLElement) {
+    const svg = container.querySelector('svg.holemap') as SVGSVGElement
+    const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: vb[2], height: vb[3] } as DOMRect)
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+  }
+
+  async function aimAndHit(container: HTMLElement) {
+    aimAt(container)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
+  }
+
+  const hitButton = () => screen.getByRole('button', { name: /^hit$/i }) as HTMLButtonElement
+
+  it('Hit opens the viewer holding at the ball, then plays a flight that ends where the engine says', async () => {
+    const hole = course.holes[0]
+    const client = fakeClient()
+    const out = outcomeTo(hole.tee.x + 10, hole.tee.y + 240)
+    const d = deferred<HitOutcome>()
+    client.hit.mockReturnValueOnce(d.promise as never)
+    const v = fakeViewer()
+    const { container } = await readyCam(client, v)
+    await aimAndHit(container)
+
+    // Mounted at once, holding at the ball with no plan yet.
+    expect(screen.getByTestId('fake-viewer')).toBeTruthy()
+    expect(v.latest().flight).toBeNull()
+    expect(v.latest().putts).toBeNull()
+    expect(v.latest().holdAt).toEqual(hole.tee)
+    expect(container.querySelector('svg.holemap')).toBeNull()
+
+    await act(async () => { d.resolve(out) })
+    expect(v.latest().flight!.end).toEqual(out.result.end.pos)
+    expect(v.latest().putts).toBeNull()
+    // Nothing of the result shows until the camera is done.
+    expect(screen.queryByText(/^Best play./)).toBeNull()
+    expect(screen.getByTestId('stroke').textContent).toBe('1')
+    expect(loadActiveRound()!.holeStrokes).toBe(1) // saved before the camera plays
+
+    v.finish()
+    expect(screen.queryByTestId('fake-viewer')).toBeNull()
+    expect(container.querySelector('svg.holemap')).toBeTruthy()
+    expect(screen.getByText(/^Best play./)).toBeTruthy()
+    expect(screen.getByTestId('stroke').textContent).toBe('2')
+    expect(screen.getByText('Tap the map to set your aim.')).toBeTruthy()
+  })
+
+  it('keeps Hit disabled while the camera plays, and a double skip advances once', async () => {
+    const client = fakeClient()
+    const d = deferred<HitOutcome>()
+    client.hit.mockReturnValueOnce(d.promise as never)
+    const v = fakeViewer()
+    const { container } = await readyCam(client, v)
+    aimAt(container)
+    // A double tap lands before React re-renders the button disabled.
+    await act(async () => { fireEvent.click(hitButton()); fireEvent.click(hitButton()) })
+    fireEvent.click(hitButton()) // and once more while holding for the result
+    expect(hitButton().disabled).toBe(true)
+    await act(async () => { d.resolve(outcomeTo(0, 250)) })
+    fireEvent.click(hitButton()) // and again mid-flight
+    expect(client.hit).toHaveBeenCalledTimes(1)
+
+    v.finish()
+    act(() => { v.props[v.props.length - 1].onDone() }) // a second skip from the same mount
+    expect(screen.getByTestId('stroke').textContent).toBe('2')
+    expect(loadActiveRound()!.holeStrokes).toBe(1)
+    expect(client.hit).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives each shot a fresh viewer mount', async () => {
+    const client = fakeClient()
+    const v = fakeViewer()
+    const { container } = await readyCam(client, v)
+    await aimAndHit(container)
+    v.finish()
+    await aimAndHit(container)
+    expect(v.state.mounts).toBe(2)
+    v.finish()
+    expect(screen.getByTestId('stroke').textContent).toBe('3')
+  })
+
+  it('plays the putts out on the green, then the result card, and the next tee only after Next hole', async () => {
+    const hole = course.holes[0]
+    const client = fakeClient()
+    client.hit.mockResolvedValue(outcomeTo(hole.pin.x, hole.pin.y - 6, { putts: 2 }) as never)
+    const v = fakeViewer()
+    const { container } = await readyCam(client, v)
+    await aimAndHit(container)
+    expect(v.latest().putts!.putts).toHaveLength(2)
+    expect(v.latest().flight).not.toBeNull()
+    expect(screen.queryByRole('button', { name: /next hole/i })).toBeNull()
+
+    v.finish()
+    expect(screen.getByText(/^2 putts · 3 \(/)).toBeTruthy()
+    expect(screen.getByText(/^Best play./)).toBeTruthy() // the approach shot's feedback
+    expect(screen.queryByTestId('stroke')).toBeNull()
+    expect(loadActiveRound()!.holeEnd).toEqual({ holeIndex: 0 })
+
+    fireEvent.click(screen.getByRole('button', { name: /next hole/i }))
+    expect(screen.getByTestId('stroke').textContent).toBe('1')
+    expect(screen.getByText(String(course.holes[1].number), { selector: '.info-value' })).toBeTruthy()
+    expect(loadActiveRound()!.holeEnd).toBeNull()
+    expect(screen.queryByText(/down in 2 putts/)).toBeNull() // the old hole's line is gone
+  })
+
+  function endedHoleOne(): RoundState {
+    const hole = course.holes[0]
+    const out = outcomeTo(hole.pin.x, hole.pin.y - 3, { putts: 2 })
+    const record: ShotRecord = {
+      hole: 0, from: { pos: hole.tee, surface: 'tee' }, shot: { club: 'D', swing: 'full', aim: hole.pin },
+      result: out.result, grade: out.grade, category: out.category,
+    }
+    return applyShot(newRound(course, profile, 4242), course, record)
+  }
+
+  it('resumes on the result card when the saved round has a hole end, and Next hole clears it', async () => {
+    saveActiveRound(endedHoleOne())
+    const client = fakeClient()
+    const v = fakeViewer()
+    render(<Play client={client} onExit={() => {}} viewer={v.Viewer} />)
+    expect(screen.getByText(/^2 putts · 3 \(/)).toBeTruthy()
+    expect(v.state.mounts).toBe(0)
+    fireEvent.click(screen.getByRole('button', { name: /next hole/i }))
+    expect(loadActiveRound()!.holeEnd).toBeNull()
+    expect(loadActiveRound()!.holeIndex).toBe(1)
+    await waitFor(() => expect(client.loadHole).toHaveBeenCalledWith(1))
+  })
+
+  it('loads a legacy round saved without holeEnd or wind', async () => {
+    const { holeEnd: _h, wind: _w, ...legacy } = newRound(course, profile, 4242)
+    saveActiveRound(legacy as RoundState)
+    const client = fakeClient()
+    await readyCam(client, fakeViewer())
+    expect(screen.getByTestId('stroke').textContent).toBe('1')
+    expect(screen.queryByRole('button', { name: /next hole/i })).toBeNull()
+    expect(client.init).toHaveBeenCalledWith(expect.anything(), profile, 4242, false)
+  })
+
+  it('shows the result card on the last hole before the summary', async () => {
+    const last = course.holes[17]
+    saveActiveRound({ ...newRound(course, profile, 4242), holeIndex: 17, ball: { pos: last.tee, surface: 'tee' } })
+    const client = fakeClient()
+    client.hit.mockResolvedValue(outcomeTo(last.pin.x, last.pin.y, { putts: 1 }) as never)
+    const v = fakeViewer()
+    const { container } = await readyCam(client, v)
+    await aimAndHit(container)
+    expect(screen.queryByText(/round complete/i)).toBeNull()
+    v.finish()
+    expect(screen.queryByText(/round complete/i)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /see round summary/i }))
+    expect(screen.getByText(/round complete/i)).toBeTruthy()
+    expect(loadHistory()).toHaveLength(1)
+  })
+
+  it('with hold feedback on, the last hole goes card, then review, then summary', async () => {
+    saveSettings({ holdFeedback: true, mode: 'real', wind: true, shotCamera: true })
+    const last = course.holes[17]
+    saveActiveRound({ ...newRound(course, profile, 4242), holeIndex: 17, ball: { pos: last.tee, surface: 'tee' } })
+    const client = fakeClient()
+    client.hit.mockResolvedValue(outcomeTo(last.pin.x, last.pin.y, { putts: 1 }) as never)
+    const v = fakeViewer()
+    const { container } = await readyCam(client, v)
+    await aimAndHit(container)
+    v.finish()
+    fireEvent.click(screen.getByRole('button', { name: /see round summary/i }))
+    expect(screen.getByText(/hole 18 complete/i)).toBeTruthy()
+    expect(screen.queryByText(/round complete/i)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /see summary/i }))
+    expect(screen.getByText(/round complete/i)).toBeTruthy()
+  })
+
+  it('falls back to the map flow when the viewer is unsupported, with a once-only note', async () => {
+    const client = fakeClient()
+    const v = fakeViewer()
+    const { container, unmount } = await readyCam(client, v)
+    await aimAndHit(container)
+    v.unsupported()
+    expect(screen.queryByTestId('fake-viewer')).toBeNull()
+    expect(screen.getByText("Shot camera isn't available on this device; turned off.")).toBeTruthy()
+    expect(screen.getByTestId('stroke').textContent).toBe('2')
+    expect(screen.getByText(/^Best play./)).toBeTruthy()
+    v.finish() // a late onDone from the failed viewer changes nothing
+    expect(screen.getByTestId('stroke').textContent).toBe('2')
+
+    await aimAndHit(container)
+    await waitFor(() => expect(screen.getByTestId('stroke').textContent).toBe('3'))
+    expect(v.state.mounts).toBe(1)
+
+    // Later in the session: still off, and the note is not shown again.
+    unmount()
+    const again = await readyCam(client, v)
+    await aimAndHit(again.container)
+    await waitFor(() => expect(screen.getByTestId('stroke').textContent).toBe('4'))
+    expect(v.state.mounts).toBe(1)
+    expect(screen.queryByText(/shot camera isn't available/i)).toBeNull()
+  })
+
+  it('carries on when the viewer gives up before the result arrives', async () => {
+    const client = fakeClient()
+    const d = deferred<HitOutcome>()
+    client.hit.mockReturnValueOnce(d.promise as never)
+    const v = fakeViewer()
+    const { container } = await readyCam(client, v)
+    await aimAndHit(container)
+    v.unsupported()
+    expect(screen.queryByTestId('fake-viewer')).toBeNull()
+    await act(async () => { d.resolve(outcomeTo(0, 250)) })
+    expect(screen.getByTestId('stroke').textContent).toBe('2')
+    expect(hitButton().disabled).toBe(true) // no aim yet
+    expect(screen.getByText('Tap the map to set your aim.')).toBeTruthy()
+  })
+
+  it('closes the camera and shows the error when the hit fails', async () => {
+    const client = fakeClient()
+    client.hit.mockRejectedValueOnce(new Error('worker died'))
+    const v = fakeViewer()
+    const { container } = await readyCam(client, v)
+    await aimAndHit(container)
+    expect(screen.queryByTestId('fake-viewer')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('worker died')
+    expect(container.querySelector('svg.holemap')).toBeTruthy()
+  })
+
+  it('never mounts the viewer with the camera off, and still ends the hole on the result card', async () => {
+    saveSettings({ holdFeedback: false, mode: 'real', wind: true, shotCamera: false })
+    const hole = course.holes[0]
+    const client = fakeClient()
+    client.hit.mockResolvedValue(outcomeTo(hole.pin.x, hole.pin.y, { putts: 1 }) as never)
+    const v = fakeViewer()
+    const { container } = await readyCam(client, v)
+    await aimAndHit(container)
+    expect(v.state.mounts).toBe(0)
+    expect(screen.getByRole('button', { name: /next hole/i })).toBeTruthy()
+    expect(screen.getByText(/^1 putt · 2 /)).toBeTruthy()
+  })
+
+  it('never mounts the viewer when animate is off', async () => {
+    const hole = course.holes[0]
+    const client = fakeClient()
+    client.hit.mockResolvedValue(outcomeTo(hole.pin.x, hole.pin.y, { putts: 1 }) as never)
+    const v = fakeViewer()
+    const view = render(<Play client={client} onExit={() => {}} viewer={v.Viewer} animate={false} />)
+    await waitFor(() => expect(screen.queryByText(/walking to the tee/i)).toBeNull())
+    await aimAndHit(view.container)
+    expect(v.state.mounts).toBe(0)
+    expect(screen.getByRole('button', { name: /next hole/i })).toBeTruthy()
   })
 })
