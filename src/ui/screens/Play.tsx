@@ -8,7 +8,7 @@ import { acknowledgeHole, applyShot, MAX_HOLE_STROKES, roundWind, type RoundStat
 import { playsLike, type Wind } from '../../engine/wind'
 import { allowedSwings, carryForLie, type SimContext } from '../../engine/shot'
 import type { ClubId, Hole, ShotInput, Surface, Swing, Vec2 } from '../../engine/types'
-import type { ShotViewerProps } from '../../scene3d/ShotViewer'
+import type { ShotViewerProps, UnsupportedReason } from '../../scene3d/ShotViewer'
 import { loadActiveRound, loadSettings, saveActiveRound } from '../../storage'
 import type { EngineClient } from '../../worker/engineClient'
 import { ClubPicker, type ClubChoice, type ClubOption } from '../components/ClubPicker'
@@ -46,7 +46,7 @@ function ViewerUnavailable({ onUnsupported }: ShotViewerProps) {
   useEffect(() => {
     if (fired.current) return
     fired.current = true
-    onUnsupported()
+    onUnsupported('unsupported')
   })
   return null
 }
@@ -57,10 +57,14 @@ const LazyShotViewer = lazy<ComponentType<ShotViewerProps>>(() =>
 
 /** The camera failed on this device: off for the rest of the session (until reload). */
 let cameraUnavailable = false
-/** Test hook: forget a session's camera failure. */
-export function resetShotCameraSession(): void { cameraUnavailable = false }
+/** Shots in a row the viewer judged too slow; this many turn the camera off for the session. */
+let slowStreak = 0
+const SLOW_SHOTS_OFF = 2
+/** Test hook: forget a session's camera failure and slow shots. */
+export function resetShotCameraSession(): void { cameraUnavailable = false; slowStreak = 0 }
 
 export const CAMERA_OFF_NOTE = "Shot camera isn't available on this device; turned off."
+export const CAMERA_SLOW_NOTE = 'Shot camera was too slow on this device; turned off.'
 
 /** The shot camera on screen: the hole and wind it was hit in, and its plans once the result is in. */
 type Camera = { key: number; hole: Hole; wind: Wind; holdAt: Vec2; flight: FlightPlan | null; putts: PuttPlan | null }
@@ -123,7 +127,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
   const settings = useMemo(() => loadSettings(), [])
   const hold = settings.holdFeedback
   const [cameraOn, setCameraOn] = useState(() => settings.shotCamera && !cameraUnavailable)
-  const [cameraNote, setCameraNote] = useState(false)
+  const [cameraNote, setCameraNote] = useState<string | null>(null)
   const [camera, setCamera] = useState<Camera | null>(null)
   const initRef = useRef<Promise<void> | null>(null)
   /** A shot is between Hit and its result: a second tap is ignored even before React re-renders. */
@@ -133,6 +137,8 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
   const cameraSeq = useRef(0)
   /** Shows the shot's result once the camera is done; null until the result is in. */
   const pending = useRef<((map2d: boolean) => void) | null>(null)
+  /** Key of the last viewer that judged its shot too slow (0: none). */
+  const slowKey = useRef(0)
 
   const finished = round?.finished ?? false
   const holeIndex = round?.holeIndex ?? 0
@@ -248,15 +254,26 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
   function onCameraDone(key: number) {
     const show = pending.current
     if (cameraKey.current !== key || !show) return
+    // A shot that played at speed breaks a run of slow ones.
+    if (slowKey.current !== key) slowStreak = 0
     closeCamera()
     show(false)
   }
 
-  /** No WebGL, or too slow: camera off for the session, and the shot carries on in the map flow. */
-  function onCameraUnsupported(key: number) {
+  /**
+   * No WebGL (or no 3D chunk): camera off for the session, and the shot carries on in the map flow.
+   * Too slow: this shot skips to its end (the viewer's onDone then shows the result); a second slow
+   * shot in a row turns the camera off for the session too.
+   */
+  function onCameraUnsupported(key: number, reason: UnsupportedReason) {
+    if (reason === 'slow') {
+      slowKey.current = key
+      slowStreak++
+      if (slowStreak < SLOW_SHOTS_OFF) return
+    }
     if (!cameraUnavailable) {
       cameraUnavailable = true
-      setCameraNote(true)
+      setCameraNote(reason === 'slow' ? CAMERA_SLOW_NOTE : CAMERA_OFF_NOTE)
     }
     setCameraOn(false)
     if (cameraKey.current !== key) return
@@ -328,7 +345,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
             <Suspense fallback={<div className="shot-camera-loading" aria-hidden="true" />}>
               <Viewer key={camera.key} hole={camera.hole} wind={camera.wind} holdAt={camera.holdAt}
                 flight={camera.flight} putts={camera.putts}
-                onDone={() => onCameraDone(camera.key)} onUnsupported={() => onCameraUnsupported(camera.key)} />
+                onDone={() => onCameraDone(camera.key)} onUnsupported={(reason) => onCameraUnsupported(camera.key, reason)} />
             </Suspense>
           </div>
         ) : (
@@ -342,7 +359,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
         <ShotInfo par={hole.par} hole={hole.number} lie={ball.surface} toPin={toPin} stroke={round.holeStrokes + 1}
           liePower={liePowerText(ball.surface, sel?.club ?? 'D')} />
         <hr />
-        {cameraNote && <p className="muted camera-note" role="status">{CAMERA_OFF_NOTE}</p>}
+        {cameraNote && <p className="muted camera-note" role="status">{cameraNote}</p>}
         {loading && !error && <p className="muted" role="status">Walking to the tee…</p>}
         {error && (
           <div className="warnings" role="alert">

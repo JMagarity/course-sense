@@ -318,7 +318,7 @@ describe('Play with the shot camera', () => {
     return {
       Viewer, props, state, latest,
       finish: () => act(() => { latest().onDone() }),
-      unsupported: () => act(() => { latest().onUnsupported() }),
+      unsupported: (reason: 'unsupported' | 'slow' = 'unsupported') => act(() => { latest().onUnsupported(reason) }),
     }
   }
 
@@ -577,6 +577,53 @@ describe('Play with the shot camera', () => {
     await waitFor(() => expect(screen.getByTestId('stroke').textContent).toBe('4'))
     expect(v.state.mounts).toBe(1)
     expect(screen.queryByText(/shot camera isn't available/i)).toBeNull()
+  })
+
+  it('a slow shot skips only that shot: the camera stays on for the next', async () => {
+    const client = fakeClient()
+    const v = fakeViewer()
+    const { container } = await readyCam(client, v)
+    await aimAndHit(container)
+    v.unsupported('slow')
+    expect(screen.getByTestId('fake-viewer')).toBeTruthy() // the viewer skips to its end itself
+    v.finish()
+    expect(screen.getByTestId('stroke').textContent).toBe('2')
+    expect(screen.queryByText(/shot camera/i)).toBeNull()
+    await aimAndHit(container)
+    expect(v.state.mounts).toBe(2)
+    v.finish() // played at speed: the slow run is broken
+    await aimAndHit(container)
+    v.unsupported('slow')
+    v.finish()
+    await aimAndHit(container)
+    expect(v.state.mounts).toBe(4) // still on: the two slow shots were not in a row
+    v.finish()
+    expect(screen.queryByText(/shot camera/i)).toBeNull()
+  })
+
+  it('two slow shots in a row turn the camera off for the session with the slow note', async () => {
+    const client = fakeClient()
+    const v = fakeViewer()
+    const { container, unmount } = await readyCam(client, v)
+    await aimAndHit(container)
+    v.unsupported('slow')
+    v.finish()
+    await aimAndHit(container)
+    v.unsupported('slow')
+    expect(screen.queryByTestId('fake-viewer')).toBeNull()
+    expect(screen.getByText('Shot camera was too slow on this device; turned off.')).toBeTruthy()
+    expect(screen.queryByText(/isn't available/)).toBeNull()
+    expect(screen.getByTestId('stroke').textContent).toBe('3')
+    v.finish() // its late onDone changes nothing
+    expect(screen.getByTestId('stroke').textContent).toBe('3')
+    await aimAndHit(container)
+    await waitFor(() => expect(screen.getByTestId('stroke').textContent).toBe('4'))
+    expect(v.state.mounts).toBe(2)
+    unmount()
+    const again = await readyCam(client, v)
+    await aimAndHit(again.container)
+    await waitFor(() => expect(screen.getByTestId('stroke').textContent).toBe('5'))
+    expect(v.state.mounts).toBe(2)
   })
 
   it('carries on when the viewer gives up before the result arrives', async () => {

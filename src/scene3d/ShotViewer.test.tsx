@@ -51,6 +51,7 @@ describe('ShotViewer', () => {
       <ShotViewer hole={openFairwayHole} wind={wind} flight={flight} putts={null} onDone={vi.fn()} onUnsupported={onUnsupported} />,
     )
     expect(onUnsupported).toHaveBeenCalledTimes(1)
+    expect(onUnsupported).toHaveBeenCalledWith('unsupported')
     expect(container.querySelector('canvas')).toBeNull()
     expect(container.querySelector('[data-testid="shot-viewer-placeholder"]')).not.toBeNull()
   })
@@ -143,6 +144,7 @@ describe('ShotViewer', () => {
     const onUnsupported = vi.fn()
     render(<ShotViewer {...props} flight={flight} putts={null} onDone={onDone} onUnsupported={onUnsupported} />)
     expect(onUnsupported).toHaveBeenCalledTimes(1)
+    expect(onUnsupported).toHaveBeenCalledWith('unsupported')
     expect(onDone).toHaveBeenCalledTimes(1)
   })
 
@@ -151,6 +153,65 @@ describe('ShotViewer', () => {
     const onDone = vi.fn()
     const { getByLabelText } = render(<ShotViewer {...props} flight={flight} putts={null} onDone={onDone} onUnsupported={vi.fn()} />)
     fireEvent.keyDown(getByLabelText('Skip shot'), { key: 'Enter' })
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
+
+  it('builds the renderer once across a flight: null -> plan transition, compiling while it holds', () => {
+    const r = { ...fakeRenderer(), compile: vi.fn() }
+    const factory = vi.fn(() => r)
+    setRendererFactory(factory)
+    const onDone = vi.fn()
+    const { rerender } = render(<ShotViewer {...props} flight={null} putts={null} onDone={onDone} onUnsupported={vi.fn()} />)
+    expect(r.compile).toHaveBeenCalledTimes(1)
+    act(() => { vi.advanceTimersByTime(500) })
+    const heldFrames = r.render.mock.calls.length
+    expect(heldFrames).toBeGreaterThan(5) // the scene is drawn (warm) before the plan arrives
+    rerender(<ShotViewer {...props} flight={flight} putts={null} onDone={onDone} onUnsupported={vi.fn()} />)
+    act(() => { vi.advanceTimersByTime(6000) })
+    expect(factory).toHaveBeenCalledTimes(1)
+    expect(r.dispose).not.toHaveBeenCalled()
+    expect(r.compile).toHaveBeenCalledTimes(1)
+    expect(onDone).toHaveBeenCalledTimes(1)
+  })
+
+  /** Every 16 ms timer frame reads as `k` x 16 ms on performance.now: a device drawing at 60/k fps. */
+  function slowClock(k: number) {
+    const now = performance.now.bind(performance)
+    vi.spyOn(performance, 'now').mockImplementation(() => now() * k)
+  }
+
+  it('a slow shot (median frame > 50 ms over 1 s visible) reports slow once, skips to the end and fires onDone once', () => {
+    setRendererFactory(fakeRenderer)
+    slowClock(4)
+    const onDone = vi.fn(), onUnsupported = vi.fn()
+    const { container } = render(<ShotViewer {...props} flight={flight} putts={null} onDone={onDone} onUnsupported={onUnsupported} />)
+    act(() => { vi.advanceTimersByTime(400) }) // ~25 frames of 64 ms: judged, before the 2.5 s plan could end
+    expect(onUnsupported).toHaveBeenCalledTimes(1)
+    expect(onUnsupported).toHaveBeenCalledWith('slow')
+    expect(onDone).toHaveBeenCalledTimes(1)
+    act(() => { vi.advanceTimersByTime(4000) })
+    expect(onDone).toHaveBeenCalledTimes(1)
+    expect(onUnsupported).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('canvas')).not.toBeNull()
+  })
+
+  it('frames while the page is hidden do not count toward the slow verdict', () => {
+    setRendererFactory(fakeRenderer)
+    slowClock(4)
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const onDone = vi.fn(), onUnsupported = vi.fn()
+    render(<ShotViewer {...props} flight={flight} putts={null} onDone={onDone} onUnsupported={onUnsupported} />)
+    act(() => { vi.advanceTimersByTime(2000) })
+    expect(onUnsupported).not.toHaveBeenCalled()
+    expect(onDone).toHaveBeenCalledTimes(1) // played out on its own clock
+  })
+
+  it('a fast device is never judged slow', () => {
+    setRendererFactory(fakeRenderer)
+    const onDone = vi.fn(), onUnsupported = vi.fn()
+    render(<ShotViewer {...props} flight={flight} putts={null} onDone={onDone} onUnsupported={onUnsupported} />)
+    act(() => { vi.advanceTimersByTime(6000) })
+    expect(onUnsupported).not.toHaveBeenCalled()
     expect(onDone).toHaveBeenCalledTimes(1)
   })
 

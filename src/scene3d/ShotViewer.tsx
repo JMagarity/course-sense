@@ -9,6 +9,12 @@ import { buildScene } from './buildScene'
 import { BALL_MIN_PX, BALL_R, COLORS, FLAG_H, FLAG_MIN_PX, FOV } from './style'
 import { canUseWebGL } from './support'
 
+/**
+ * Why the viewer gave up. 'unsupported': no WebGL or the renderer could not be made (a hard
+ * failure). 'slow': this shot rendered too slowly; the viewer jumps to its end and fires onDone.
+ */
+export type UnsupportedReason = 'unsupported' | 'slow'
+
 export type ShotViewerProps = {
   hole: Hole
   wind: Wind
@@ -17,7 +23,8 @@ export type ShotViewerProps = {
   /** Where the ball sits while the viewer holds for a plan (default: the tee). */
   holdAt?: Vec2
   onDone: () => void
-  onUnsupported: () => void
+  /** At most once per mount. After 'slow', onDone still follows (the shot skips to its end). */
+  onUnsupported: (reason: UnsupportedReason) => void
 }
 
 /** The slice of THREE.WebGLRenderer the viewer uses, so tests can supply a fake. */
@@ -27,6 +34,8 @@ export type RendererLike = {
   setPixelRatio(n: number): void
   setSize(w: number, h: number, updateStyle?: boolean): void
   render(scene: THREE.Scene, camera: THREE.Camera): void
+  /** Compiles the scene's shaders up front (WebGLRenderer has it), so the first played frames are not the slow ones. */
+  compile?(scene: THREE.Scene, camera: THREE.Camera): unknown
   forceContextLoss?(): void
   dispose(): void
 }
@@ -43,7 +52,14 @@ const PUTT_GAP = 0.4
 const END_HOLD = 0.5
 const TRAIL_STEP = 0.03
 const TRAIL_MAX = 400
+/** Median frame time above this (ms) is too slow for the camera. */
 const SLOW_MS = 50
+/** Visible playing time (ms) measured before the slow verdict. */
+const JUDGE_MS = 1000
+/** The first frames of a shot are not measured: they can carry start-up work. */
+const WARMUP_FRAMES = 3
+/** A gap this long (ms) is a stall (tab switch, debugger), not a frame. */
+const STALL_MS = 500
 
 type V2 = { x: number; y: number }
 const toV = (p: Point3, out: THREE.Vector3) => out.set(p.x, p.z, -p.y)
@@ -52,6 +68,12 @@ const unit = (a: V2, b: V2, fallback: V2): V2 => {
   return d < 1e-6 ? fallback : { x: dx / d, y: dy / d }
 }
 const damp = (k: number, dt: number) => 1 - Math.exp(-k * dt)
+const pageVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
+const median = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b)
+  const m = s.length >> 1
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
+}
 
 const fill: React.CSSProperties = { position: 'absolute', inset: 0 }
 const chip: React.CSSProperties = {
@@ -59,18 +81,44 @@ const chip: React.CSSProperties = {
   font: '600 13px/1.2 system-ui, sans-serif', textShadow: '0 1px 2px rgba(0,0,0,.45)', pointerEvents: 'none',
 }
 
+/** A plan laid out on one clock: flight, a gap, the putts, then a short hold on the final state. */
+type Timeline = {
+  flight: FlightPlan | null
+  putts: PuttPlan | null
+  F: number
+  P: number
+  puttStart: number
+  playEnd: number
+  total: number
+  startPos: Point3
+  /** Line of play for the camera: from the start toward where the ball comes to rest (or the pin). */
+  dir0: V2
+}
+
 export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, onUnsupported }: ShotViewerProps) {
   const supported = useMemo(() => canUseWebGL(), [])
   const hostRef = useRef<HTMLDivElement>(null)
   const onDoneRef = useRef(onDone)
   const onUnsupportedRef = useRef(onUnsupported)
-  // Read when the scene is (re)built; a new holdAt object alone never restarts it.
+  // Read when the scene is built; a new holdAt object alone never restarts it.
   const holdAtRef = useRef(holdAt)
   holdAtRef.current = holdAt
   onDoneRef.current = onDone
   onUnsupportedRef.current = onUnsupported
+  // The latest plans, for a scene built after they arrived.
+  const planRef = useRef({ flight, putts })
+  planRef.current = { flight, putts }
   const skipRef = useRef<(() => void) | null>(null)
+  /** Hands a plan to the running scene (null while there is none). */
+  const setPlanRef = useRef<((f: FlightPlan | null, p: PuttPlan | null) => void) | null>(null)
   const unsupportedCalled = useRef(false)
+  const fireUnsupported = (reason: UnsupportedReason) => {
+    if (unsupportedCalled.current) return
+    unsupportedCalled.current = true
+    onUnsupportedRef.current(reason)
+  }
+  const fireUnsupportedRef = useRef(fireUnsupported)
+  fireUnsupportedRef.current = fireUnsupported
   /** onDone fires at most once per mount, whatever the plans do. */
   const doneRef = useRef(false)
   const fireDone = () => {
@@ -92,12 +140,10 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
   const arrow = (Math.atan2(wind.x * play.y - wind.y * play.x, wind.x * play.x + wind.y * play.y) * 180) / Math.PI
 
   useEffect(() => {
-    if (supported) return
-    if (unsupportedCalled.current) return
-    unsupportedCalled.current = true
-    onUnsupportedRef.current()
+    if (!supported) fireUnsupportedRef.current('unsupported')
   }, [supported])
 
+  // The renderer, scene and camera: built once per mount (per hole), warmed while holding for a plan.
   useEffect(() => {
     const host = hostRef.current
     if (!supported || !host) return
@@ -106,7 +152,7 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
     try {
       renderer = rendererFactory()
     } catch {
-      if (!unsupportedCalled.current) { unsupportedCalled.current = true; onUnsupportedRef.current() }
+      fireUnsupportedRef.current('unsupported')
       fireDoneRef.current()
       return
     }
@@ -155,15 +201,18 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
     ro?.observe(host)
     window.addEventListener('resize', resize)
 
-    const F = flight?.duration ?? 0
-    const P = putts?.duration ?? 0
-    const puttStart = F + (putts ? PUTT_GAP : 0)
-    const playEnd = puttStart + P
-    const total = playEnd + END_HOLD
-    const rest0 = holdAtRef.current ?? hole.tee
-    const startPos: Point3 = flight ? flight.at(0).pos : putts ? putts.at(0) : { x: rest0.x, y: rest0.y, z: 0 }
-    const dir0 = unit(startPos, flight?.rest ?? hole.pin, unit(hole.tee, hole.pin, { x: 0, y: 1 }))
-    let puttDir: V2 = dir0
+    const fallbackDir = unit(hole.tee, hole.pin, { x: 0, y: 1 })
+    const timeline = (f: FlightPlan | null, p: PuttPlan | null): Timeline => {
+      const F = f?.duration ?? 0
+      const P = p?.duration ?? 0
+      const puttStart = F + (p ? PUTT_GAP : 0)
+      const playEnd = puttStart + P
+      const rest0 = holdAtRef.current ?? hole.tee
+      const startPos: Point3 = f ? f.at(0).pos : p ? p.at(0) : { x: rest0.x, y: rest0.y, z: 0 }
+      return { flight: f, putts: p, F, P, puttStart, playEnd, total: playEnd + END_HOLD, startPos, dir0: unit(startPos, f?.rest ?? hole.pin, fallbackDir) }
+    }
+    let tl = timeline(null, null)
+    let puttDir: V2 = tl.dir0
 
     const camPos = new THREE.Vector3()
     const look = new THREE.Vector3()
@@ -171,6 +220,7 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
     const wantPos = new THREE.Vector3()
     const wantLook = new THREE.Vector3()
     const pinV = new THREE.Vector3(hole.pin.x, 0, -hole.pin.y)
+    const trailV = new THREE.Vector3()
 
     let trailN = 0
     let trailIdx = 0
@@ -179,19 +229,21 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
 
     type State = { pos: Point3; mode: 'hold' | 'air' | 'ground' | 'putt' }
     const stateAt = (t: number): State => {
-      if (!flight && !putts) return { pos: startPos, mode: 'hold' }
-      if (flight && t < F) {
-        const s = flight.at(t)
+      const { flight: f, putts: p, F, P, puttStart, playEnd, startPos } = tl
+      if (!f && !p) return { pos: startPos, mode: 'hold' }
+      if (f && t < F) {
+        const s = f.at(t)
         const mode = s.phase === 'hold' ? 'hold' : s.phase === 'flight' || s.phase === 'drop' ? 'air' : 'ground'
         return { pos: s.pos, mode: t < 0.05 && s.phase === 'hold' ? 'hold' : mode }
       }
-      if (putts && t < playEnd) return { pos: putts.at(Math.max(0, t - puttStart)), mode: t >= puttStart ? 'putt' : 'ground' }
-      if (putts) return { pos: putts.at(P), mode: 'putt' }
-      return { pos: flight ? flight.at(F).pos : startPos, mode: 'ground' }
+      if (p && t < playEnd) return { pos: p.at(Math.max(0, t - puttStart)), mode: t >= puttStart ? 'putt' : 'ground' }
+      if (p) return { pos: p.at(P), mode: 'putt' }
+      return { pos: f ? f.at(F).pos : startPos, mode: 'ground' }
     }
 
     const place = (state: State, t: number, dt: number, snap: boolean) => {
       const { pos, mode } = state
+      const { flight: f, putts: p, F, playEnd, dir0 } = tl
       toV(pos, ballV)
       const bx = pos.x, by = pos.y
 
@@ -234,15 +286,14 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
       if (flag) flag.rotation.y = Math.sin(performance.now() / 400) * 0.25
 
       // Trail: sampled on a fixed time grid so a skip fills it in.
-      if (flight) {
+      if (f) {
         const upto = Math.min(t, F)
         const idx = Math.floor(upto / TRAIL_STEP)
-        const v = new THREE.Vector3()
         for (; trailIdx <= idx && trailN < TRAIL_MAX; trailIdx++) {
-          const s = flight.at(trailIdx * TRAIL_STEP)
+          const s = f.at(trailIdx * TRAIL_STEP)
           if (s.phase === 'hold' || s.phase === 'rest') continue
-          toV(s.pos, v)
-          trailGeom.attributes.position.setXYZ(trailN++, v.x, v.y + 0.1, v.z)
+          toV(s.pos, trailV)
+          trailGeom.attributes.position.setXYZ(trailN++, trailV.x, trailV.y + 0.1, trailV.z)
         }
         trailGeom.setDrawRange(0, trailN)
         trailGeom.attributes.position.needsUpdate = true
@@ -250,8 +301,8 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
       }
 
       // HUD changes only at a few moments, so React sees few updates.
-      const label = flight && t >= F ? flight.label : null
-      const puttsDone = putts && t >= playEnd ? putts.putts.length : 0
+      const label = f && t >= F ? f.label : null
+      const puttsDone = p && t >= playEnd ? p.putts.length : 0
       if (label !== hudLabel || puttsDone !== hudPutts) {
         hudLabel = label
         hudPutts = puttsDone
@@ -260,78 +311,110 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
       renderer.render(scene, camera)
     }
 
-    let finished = false
+    let disposed = false
     let raf = 0
-    const finish = () => {
-      if (finished) return
-      finished = true
-      cancelAnimationFrame(raf)
-      fireDoneRef.current()
-    }
-    const holding = !flight && !putts
-    if (!holding) {
-      skipRef.current = () => {
-        if (finished) return
-        place(stateAt(total), total, 0, true)
-        finish()
-      }
-    }
+    /** Frames drawn so far (any mode): the first plan snaps the camera only if none were. */
+    let framesDrawn = 0
 
-    if (doneRef.current) {
-      // A plan arriving after onDone is ignored: show its final state, play nothing.
-      place(stateAt(total), total, 0, true)
-      finished = true
-    } else if (holding) {
-      // Waiting for the result: hold behind the ball, never finish.
-      place(stateAt(0), 0, 0, true)
-      let lastH = performance.now()
-      const hold = () => {
-        const now = performance.now()
-        place(stateAt(0), 0, Math.min(0.1, (now - lastH) / 1000), false)
-        lastH = now
-        raf = requestAnimationFrame(hold)
-      }
-      raf = requestAnimationFrame(hold)
-      finished = false
-    } else {
-    // Opening frame, then the loop.
+    // Hold behind the ball, warm: shaders compiled and frames drawn before any plan arrives.
+    renderer.compile?.(scene, camera)
     place(stateAt(0), 0, 0, true)
-    const t0 = performance.now()
-    let last = t0
-    let sum = 0
-    let n = 0
-    let judged = false
-    const frame = () => {
-      if (finished) return
+    framesDrawn++
+    let lastH = performance.now()
+    const hold = () => {
+      if (disposed) return
       const now = performance.now()
-      const dt = Math.min(0.1, (now - last) / 1000)
-      if (!judged) {
-        if (now - last < 500) { sum += now - last; n++ }
-        if (now - t0 >= 1000) {
+      place(stateAt(0), 0, Math.min(0.1, (now - lastH) / 1000), false)
+      framesDrawn++
+      lastH = now
+      raf = requestAnimationFrame(hold)
+    }
+    raf = requestAnimationFrame(hold)
+
+    const setPlan = (f: FlightPlan | null, p: PuttPlan | null) => {
+      if (disposed || (!f && !p)) return // no plan yet: keep holding
+      if (f === tl.flight && p === tl.putts) return
+      cancelAnimationFrame(raf)
+      const snap = framesDrawn <= 1
+      tl = timeline(f, p)
+      puttDir = tl.dir0
+      trailN = 0
+      trailIdx = 0
+      const { total } = tl
+      let played = false
+      const toEnd = () => {
+        place(stateAt(total), total, 0, true)
+        played = true
+        cancelAnimationFrame(raf)
+      }
+      if (doneRef.current) {
+        // A plan arriving after onDone is ignored: show its final state, play nothing.
+        skipRef.current = null
+        toEnd()
+        return
+      }
+      const finish = () => {
+        played = true
+        cancelAnimationFrame(raf)
+        fireDoneRef.current()
+      }
+      skipRef.current = () => {
+        if (played) return
+        toEnd()
+        fireDoneRef.current()
+      }
+
+      // Opening frame, then the loop. Frame time is judged on visible frames only, after a warm-up,
+      // by the median over a second of visible play: a hidden tab or one hitch is never "slow".
+      place(stateAt(0), 0, 0, snap)
+      const t0 = performance.now()
+      let last = t0
+      let frames = 0
+      let wasVisible = pageVisible()
+      let visibleMs = 0
+      const samples: number[] = []
+      let judged = false
+      const frame = () => {
+        if (disposed || played) return
+        const now = performance.now()
+        const gap = now - last
+        const visible = pageVisible()
+        frames++
+        if (!judged && frames > WARMUP_FRAMES && visible && wasVisible && gap < STALL_MS) {
+          samples.push(gap)
+          visibleMs += gap
+        }
+        wasVisible = visible
+        last = now
+        if (!judged && visibleMs >= JUDGE_MS) {
           judged = true
-          if (n > 0 && sum / n > SLOW_MS) {
-            if (!unsupportedCalled.current) { unsupportedCalled.current = true; onUnsupportedRef.current() }
-            finish()
+          if (median(samples) > SLOW_MS) {
+            // Too slow for this shot: say so, show where it ended, and hand back.
+            fireUnsupportedRef.current('slow')
+            toEnd()
+            fireDoneRef.current()
             return
           }
         }
+        const dt = Math.min(0.1, gap / 1000)
+        const t = (now - t0) / 1000
+        if (t >= total) {
+          place(stateAt(total), total, dt, false)
+          finish()
+          return
+        }
+        place(stateAt(t), t, dt, false)
+        raf = requestAnimationFrame(frame)
       }
-      last = now
-      const t = (now - t0) / 1000
-      if (t >= total) {
-        place(stateAt(total), total, dt, false)
-        finish()
-        return
-      }
-      place(stateAt(t), t, dt, false)
       raf = requestAnimationFrame(frame)
     }
-    raf = requestAnimationFrame(frame)
-    }
+    setPlanRef.current = setPlan
+    setPlan(planRef.current.flight, planRef.current.putts)
 
     return () => {
-      finished = true
+      disposed = true
       cancelAnimationFrame(raf)
+      setPlanRef.current = null
       skipRef.current = null
       ro?.disconnect()
       window.removeEventListener('resize', resize)
@@ -341,7 +424,12 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
       renderer.dispose()
       renderer.domElement.remove()
     }
-  }, [supported, hole, flight, putts])
+  }, [supported, hole])
+
+  // A plan arriving (or changing) starts playback in the scene already built: no rebuild, no recompile.
+  useEffect(() => {
+    setPlanRef.current?.(flight, putts)
+  }, [flight, putts])
 
   if (!supported) {
     return (
