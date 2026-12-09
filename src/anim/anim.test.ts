@@ -56,12 +56,35 @@ describe('flightPlan', () => {
       const { plan, r } = run(parFiveOverWaterHole, PAR_FIVE_WATER_BALL, shot, s)
       if (!r.events.includes('water')) continue
       found++
-      expect(plan.label).toBe('Water')
+      expect(plan.label).toMatch(/(^|· )Water$/)
       expect(plan.rest).not.toEqual(plan.end)
       expect(surfaceAt(parFiveOverWaterHole, plan.rest)).toBe('water')
       expect(plan.at(plan.duration).pos.z).toBe(0)
     }
     expect(found).toBeGreaterThan(0)
+  })
+
+  it('mishit: label says how much distance was left, alone or with a hazard', () => {
+    const shot: ShotInput = { club: '7i', swing: 'full', aim: openFairwayHole.pin }
+    const base = run(openFairwayHole, OPEN_FAIRWAY_BALL, shot, 1).r
+    const mis = { ...base, events: ['mishit' as const], mishitFraction: 0.352 }
+    expect(flightPlan(OPEN_FAIRWAY_BALL.pos, shot, mis).label).toBe('Mishit · 35% distance')
+    const wet = { ...mis, events: ['mishit' as const, 'water' as const] }
+    expect(flightPlan(OPEN_FAIRWAY_BALL.pos, shot, wet).label).toBe('Mishit · 35% distance · Water')
+    expect(flightPlan(OPEN_FAIRWAY_BALL.pos, shot, { ...base, events: [] }).label).toBeNull()
+  })
+
+  it('a mishit result from the engine carries its fraction (0.2-0.6) and none otherwise', () => {
+    let mis = 0
+    for (let sd = 1; sd < 300; sd++) {
+      const { r } = run(openFairwayHole, OPEN_FAIRWAY_BALL, { club: '7i', swing: 'full', aim: openFairwayHole.pin }, sd)
+      if (r.events.includes('mishit')) {
+        mis++
+        expect(r.mishitFraction).toBeGreaterThanOrEqual(0.2)
+        expect(r.mishitFraction).toBeLessThanOrEqual(0.6)
+      } else expect(r.mishitFraction).toBeUndefined()
+    }
+    expect(mis).toBeGreaterThan(0)
   })
 
   it('OB: label', () => {
@@ -70,7 +93,7 @@ describe('flightPlan', () => {
       const { plan, r } = run(tightObTeeHole, TIGHT_OB_TEE_BALL, { club: '7i', swing: 'full', aim: { x: 500, y: -300 } }, s)
       if (!r.events.includes('ob')) continue
       found++
-      expect(plan.label).toBe('Out of bounds')
+      expect(plan.label).toMatch(/(^|· )Out of bounds$/) // a mishit prefixes it
     }
     expect(found).toBeGreaterThan(0)
   })
@@ -82,7 +105,7 @@ describe('flightPlan', () => {
       const { plan, r } = run(deepRoughTreesHole, DEEP_ROUGH_TREES_BALL, shot, s)
       if (!r.events.includes('trees')) continue
       found++
-      expect(plan.label).toBe('Trees')
+      expect(plan.label).toMatch(/(^|· )Trees$/)
       let tCut = 0
       while (plan.at(tCut).phase !== 'drop' && tCut < plan.duration) tCut += 0.005
       const zCut = plan.at(tCut).pos.z

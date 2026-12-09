@@ -20,6 +20,8 @@ export type ShotResult = {
   path: Vec2[]
   events: ShotEvent[]
   putts?: number
+  /** Set only on a mishit: the share (0-1) of the intended carry the ball flew. */
+  mishitFraction?: number
 }
 
 const DEG = Math.PI / 180
@@ -206,7 +208,11 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
     carry = w.carry
     angle += Math.atan2(w.lateral, Math.max(1e-9, w.carry))
   }
-  if (mishit) carry *= 0.2 + 0.4 * rng.next()
+  let mishitFraction: number | undefined
+  if (mishit) {
+    mishitFraction = 0.2 + 0.4 * rng.next()
+    carry *= mishitFraction
+  }
   if (isPunch) carry = clamp(carry, PUNCH_CARRY_RANGE[0], PUNCH_CARRY_RANGE[1])
   carry = Math.max(0, carry)
 
@@ -268,6 +274,7 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
     events,
   }
   if (intendedCarry) result.intendedCarry = intendedCarry
+  if (mishitFraction !== undefined) result.mishitFraction = mishitFraction
   if (end.surface === 'green' && penalty === 0) {
     // 5. putts
     result.putts = samplePutts(dist(end.pos, hole.pin) * 3, bag.handicap, rng)

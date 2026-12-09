@@ -11,7 +11,7 @@ export type FlightPlan = {
   at(t: number): { pos: Point3; phase: FlightPhase }
   rest: Vec2
   end: Vec2
-  label: 'Water' | 'Out of bounds' | 'Trees' | null
+  label: string | null
 }
 
 export const ANIM_SALT = 0x414e494d
@@ -65,9 +65,12 @@ type Seg = { phase: FlightPhase; d: number; pos: (u: number) => Point3 }
 export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult, wind: Wind = CALM): FlightPlan {
   const rest = result.rest
   const treeHit = result.events.includes('trees')
-  const label: FlightPlan['label'] = result.events.includes('water') ? 'Water'
+  const hazard = result.events.includes('water') ? 'Water'
     : result.events.includes('ob') ? 'Out of bounds'
     : treeHit ? 'Trees' : null
+  const mishit = result.events.includes('mishit') && result.mishitFraction !== undefined
+    ? `Mishit · ${Math.round(result.mishitFraction * 100)}% distance` : null
+  const label: FlightPlan['label'] = mishit && hazard ? `${mishit} · ${hazard}` : mishit ?? hazard
 
   const target = treeHit && result.intendedCarry ? result.intendedCarry : result.carryPoint
   const carry = dist(from, target)
@@ -100,7 +103,7 @@ export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult, wind
     const land = result.carryPoint
     segs.push({ phase: 'flight', d: flightD, pos: u => p3(bowAt(lerp2(from, land, u), u), arc(apex, u)) })
     const rollDist = dist(land, rest)
-    const scale = label ? 0 : bounceScale(result.end.surface)
+    const scale = hazard ? 0 : bounceScale(result.end.surface)
     let rollFrom = land
     if (scale > 0 && rollDist > 1) {
       const budget = apex * 0.25 * scale

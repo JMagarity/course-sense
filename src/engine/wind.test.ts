@@ -99,7 +99,7 @@ describe('simulateShot with wind', () => {
         const ctx: SimContext = { hole: course.holes[0], bag, pressure: c.pressure, wind }
         const r = simulateShot(ctx, c.ball as BallState, c.shot as ShotInput, makeRng(c.seed))
         // `rest` was added after the snapshot was taken; every other field must match it exactly.
-        const { rest, ...rest0 } = JSON.parse(JSON.stringify(r))
+        const { rest, mishitFraction: _mf, ...rest0 } = JSON.parse(JSON.stringify(r))
         expect(rest0).toEqual(c.result)
         expect(rest).toEqual(c.result.end.pos)
       }
