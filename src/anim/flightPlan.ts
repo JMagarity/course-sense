@@ -1,0 +1,121 @@
+import { dist } from '../engine/geometry'
+import { shotSeed } from '../engine/rng'
+import type { ShotResult } from '../engine/shot'
+import type { Surface, ShotInput, Vec2 } from '../engine/types'
+
+export type Point3 = { x: number; y: number; z: number }
+export type FlightPhase = 'hold' | 'flight' | 'bounce' | 'roll' | 'drop' | 'rest'
+export type FlightPlan = {
+  duration: number
+  at(t: number): { pos: Point3; phase: FlightPhase }
+  rest: Vec2
+  end: Vec2
+  label: 'Water' | 'Out of bounds' | 'Trees' | null
+}
+
+export const ANIM_SALT = 0x414e494d
+/** Seed for purely cosmetic randomness, independent of the engine's shot seed. */
+export function cosmeticSeed(roundSeed: number, holeNumber: number, stroke: number): number {
+  return shotSeed(roundSeed ^ ANIM_SALT, holeNumber, stroke)
+}
+
+const HOLD = 0.4
+const MAX_DURATION = 6.5
+const TREE_DROP = 0.35
+const SHORT_GAME = new Set(['chip', 'pitch', 'lob'])
+
+function apexFor(shot: ShotInput): number {
+  switch (shot.swing) {
+    case 'punch': return 8
+    case 'chip': return 3
+    case 'pitch': return 10
+    case 'lob': return 20
+  }
+  const wood = shot.club === 'D' || shot.club === '3W' || shot.club === '5W'
+  const wedge = shot.club === 'PW' || shot.club === 'GW' || shot.club === 'SW' || shot.club === 'LW'
+  const base = wood || wedge ? 30 : 27
+  return base * (shot.swing === '3/4' ? 0.85 : shot.swing === '1/2' ? 0.7 : 1)
+}
+
+/** How much a surface keeps of the bounce height budget. */
+function bounceScale(surface: Surface): number {
+  switch (surface) {
+    case 'green': return 1
+    case 'fairway': case 'tee': return 0.8
+    case 'rough': return 0.4
+    default: return 0 // deep rough, bunker, water, OB, trees: plugs
+  }
+}
+
+const lerp = (a: number, b: number, u: number) => a + (b - a) * u
+const lerp2 = (a: Vec2, b: Vec2, u: number): Vec2 => ({ x: lerp(a.x, b.x, u), y: lerp(a.y, b.y, u) })
+const easeOut = (u: number) => 1 - (1 - u) ** 3
+const arc = (h: number, u: number) => 4 * h * u * (1 - u)
+
+type Seg = { phase: FlightPhase; d: number; pos: (u: number) => Point3 }
+
+export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult): FlightPlan {
+  const apex = apexFor(shot)
+  const rest = result.rest
+  const treeHit = result.events.includes('trees')
+  const label: FlightPlan['label'] = result.events.includes('water') ? 'Water'
+    : result.events.includes('ob') ? 'Out of bounds'
+    : treeHit ? 'Trees' : null
+
+  const target = treeHit && result.intendedCarry ? result.intendedCarry : result.carryPoint
+  const carry = dist(from, target)
+  const flightD = SHORT_GAME.has(shot.swing) ? 0.6 + carry / 40 : 0.9 + carry / 75
+  const p3 = (p: Vec2, z: number): Point3 => ({ x: p.x, y: p.y, z })
+
+  const segs: Seg[] = [{ phase: 'hold', d: HOLD, pos: () => p3(from, 0) }]
+
+  if (treeHit) {
+    const frac = carry > 1e-9 ? Math.min(1, dist(from, result.carryPoint) / carry) : 1
+    const cut = lerp2(from, target, frac)
+    const zCut = arc(apex, frac)
+    segs.push({ phase: 'flight', d: flightD * frac, pos: u => p3(lerp2(from, target, frac * u), arc(apex, frac * u)) })
+    segs.push({ phase: 'drop', d: TREE_DROP, pos: u => p3(cut, zCut * (1 - u * u)) })
+  } else {
+    const land = result.carryPoint
+    segs.push({ phase: 'flight', d: flightD, pos: u => p3(lerp2(from, land, u), arc(apex, u)) })
+    const rollDist = dist(land, rest)
+    const scale = label ? 0 : bounceScale(result.end.surface)
+    let rollFrom = land
+    if (scale > 0 && rollDist > 1) {
+      const budget = apex * 0.25 * scale
+      const h1 = 0.35 * budget
+      const h2 = 0.15 * budget
+      const mid = lerp2(land, rest, 0.18)
+      const bounceEnd = lerp2(land, rest, 0.3)
+      segs.push({ phase: 'bounce', d: 0.3, pos: u => p3(lerp2(land, mid, u), arc(h1, u)) })
+      segs.push({ phase: 'bounce', d: 0.18, pos: u => p3(lerp2(mid, bounceEnd, u), arc(h2, u)) })
+      rollFrom = bounceEnd
+    }
+    const d = 0.3 + dist(rollFrom, rest) / 12
+    segs.push({ phase: 'roll', d, pos: u => p3(lerp2(rollFrom, rest, easeOut(u)), 0) })
+  }
+
+  const raw = segs.reduce((s, g) => s + g.d, 0)
+  const k = raw > MAX_DURATION ? MAX_DURATION / raw : 1
+  const timed = segs.map(g => ({ ...g, d: g.d * k }))
+  const duration = raw * k
+
+  return {
+    duration,
+    rest,
+    end: result.end.pos,
+    label,
+    at(t) {
+      if (t >= duration) return { pos: p3(rest, 0), phase: 'rest' }
+      let start = 0
+      for (const g of timed) {
+        if (t < start + g.d || g === timed[timed.length - 1]) {
+          const u = g.d > 0 ? Math.min(1, Math.max(0, (t - start) / g.d)) : 1
+          return { pos: g.pos(u), phase: g.phase }
+        }
+        start += g.d
+      }
+      return { pos: p3(rest, 0), phase: 'rest' }
+    },
+  }
+}

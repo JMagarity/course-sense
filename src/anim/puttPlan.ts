@@ -1,0 +1,60 @@
+import { dist } from '../engine/geometry'
+import { makeRng } from '../engine/rng'
+import type { Vec2 } from '../engine/types'
+import type { Point3 } from './flightPlan'
+
+export type PuttSegment = { from: Vec2; to: Vec2; holed: boolean; start: number; end: number }
+export type PuttPlan = { duration: number; putts: PuttSegment[]; at(t: number): Point3 }
+
+const FT_PER_YD = 3
+const GAP = 0.25
+const easeOut = (u: number) => 1 - (1 - u) ** 2
+
+/** Animation for a hole-out on the green: `putts - 1` misses that leave short or long, then the last one drops. */
+export function puttPlan(ballPos: Vec2, pin: Vec2, putts: 1 | 2 | 3 | 4, handicap: number, seed: number): PuttPlan {
+  const rng = makeRng(seed)
+  const segs: PuttSegment[] = []
+  let cur = ballPos
+  let t = 0
+  for (let i = 0; i < putts; i++) {
+    const holed = i === putts - 1
+    let to = pin
+    if (!holed) {
+      const hi = i === 0 ? 5 + Math.max(0, handicap) * 0.15 : 4
+      const lo = i === 0 ? 2 : 1
+      const leaveFt = lo + rng.next() * (hi - lo)
+      const sAlong = rng.next() < 0.5 ? -1 : 1 // short / long
+      const sLat = rng.next() < 0.5 ? -1 : 1 // left / right
+      const a = 0.3 + rng.next() * 0.6
+      const along = (sAlong * leaveFt * a) / FT_PER_YD
+      const lat = (sLat * leaveFt * Math.sqrt(1 - a * a)) / FT_PER_YD
+      const d = Math.max(dist(cur, pin), 1e-9)
+      const ux = (pin.x - cur.x) / d
+      const uy = (pin.y - cur.y) / d
+      to = { x: pin.x + ux * along - uy * lat, y: pin.y + uy * along + ux * lat }
+    }
+    const feet = dist(cur, to) * FT_PER_YD
+    const dur = 0.8 + feet / 20
+    segs.push({ from: cur, to, holed, start: t, end: t + dur })
+    t += dur + GAP
+    cur = to
+  }
+  const duration = segs[segs.length - 1].end
+  return {
+    duration,
+    putts: segs,
+    at(time) {
+      const first = segs[0]
+      if (time <= first.start) return { x: first.from.x, y: first.from.y, z: 0 }
+      for (const s of segs) {
+        if (time < s.end) {
+          if (time < s.start) return { x: s.from.x, y: s.from.y, z: 0 }
+          const u = easeOut((time - s.start) / (s.end - s.start))
+          return { x: s.from.x + (s.to.x - s.from.x) * u, y: s.from.y + (s.to.y - s.from.y) * u, z: 0 }
+        }
+      }
+      const last = segs[segs.length - 1]
+      return { x: last.to.x, y: last.to.y, z: 0 }
+    },
+  }
+}
