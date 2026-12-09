@@ -32,6 +32,20 @@ function expectNearExhaustive(ctx: SimContext, grid: ValueGrid, ball: BallState,
   expect(best.value - exhaustive).toBeLessThanOrEqual(0.03)
 }
 
+describe('short game: wedges differ', () => {
+  it('PW, GW and SW chips at the pin from 20 yd short are valued differently', () => {
+    const ctx = ctxFor(openFairwayHole, 10)
+    const grid = buildValueGrid(ctx, { seed: 1 })
+    const ball: BallState = { pos: { x: 0, y: 380 }, surface: 'fairway' } // pin at y 400 is 20 yd on; green starts about 15 yd on
+    const values = (['PW', 'GW', 'SW'] as ClubId[]).map(club =>
+      evaluateOption(ctx, grid, ball, { club, swing: 'chip', aim: openFairwayHole.pin }, N, makeRng(1)).value)
+    console.log('chip values PW/GW/SW:', values.map(v => v.toFixed(3)).join(' '))
+    expect(Math.abs(values[0] - values[1])).toBeGreaterThan(0.01)
+    expect(Math.abs(values[0] - values[2])).toBeGreaterThan(0.01)
+    expect(Math.abs(values[1] - values[2])).toBeGreaterThan(0.01)
+  }, 60_000)
+})
+
 describe('scenarios', () => {
   it('18 handicap, deep rough 165 out behind trees: best is a punch; driver at the pin is among the worst', () => {
     const ctx = ctxFor(deepRoughTreesHole, 18)

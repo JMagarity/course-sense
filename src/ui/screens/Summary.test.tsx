@@ -18,7 +18,7 @@ function rec(hole: number, cost: number, execution: number, category: Category):
   const end = { pos: { x: 3, y: 380 }, surface: 'fairway' as const }
   return {
     hole, from: OPEN_FAIRWAY_BALL, shot: chosen.shot, category,
-    result: { end, penalty: 0, carryPoint: end.pos, path: [OPEN_FAIRWAY_BALL.pos, end.pos], events: [] },
+    result: { end, penalty: 0, carryPoint: end.pos, rest: end.pos, path: [OPEN_FAIRWAY_BALL.pos, end.pos], events: [] },
     grade: { chosen, best, top3: [best, chosen], decisionCost: cost, execution },
   }
 }

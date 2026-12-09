@@ -98,9 +98,20 @@ describe('simulateShot with wind', () => {
       for (const wind of [undefined, CALM]) {
         const ctx: SimContext = { hole: course.holes[0], bag, pressure: c.pressure, wind }
         const r = simulateShot(ctx, c.ball as BallState, c.shot as ShotInput, makeRng(c.seed))
-        expect(JSON.parse(JSON.stringify(r))).toEqual(c.result)
+        // `rest` was added after the snapshot was taken; every other field must match it exactly.
+        const { rest, ...rest0 } = JSON.parse(JSON.stringify(r))
+        expect(rest0).toEqual(c.result)
+        expect(rest).toEqual(c.result.end.pos)
       }
     }
+  })
+
+  it('a crosswind from the left pushes the carry point right of the same shot in calm air', () => {
+    const from = OPEN_FAIRWAY_BALL
+    const shot: ShotInput = { club: '7i', swing: 'full', aim: { x: 0, y: from.pos.y + 150 } } // straight up +y
+    const carryX = (wind: Wind | undefined) =>
+      simulateShot({ hole: openFairwayHole, bag: bagFor(0), pressure: 1, wind }, from, shot, makeRng(5)).carryPoint.x
+    expect(carryX({ x: 10, y: 0 })).toBeGreaterThan(carryX(undefined))
   })
 
   it('headwind shortens and tailwind lengthens the mean 7i carry by about the windEffect amount', () => {

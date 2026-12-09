@@ -18,7 +18,7 @@ function grade(decisionCost: number, execution = 0): ShotGrade {
 }
 function result(o: { penalty?: number; putts?: number; surface?: BallState['surface'] } = {}): ShotResult {
   const end: BallState = { pos: { x: 0, y: 100 }, surface: o.surface ?? 'fairway' }
-  return { end, penalty: o.penalty ?? 0, carryPoint: end.pos, path: [end.pos], events: [], ...(o.putts !== undefined ? { putts: o.putts } : {}) }
+  return { end, penalty: o.penalty ?? 0, carryPoint: end.pos, rest: end.pos, path: [end.pos], events: [], ...(o.putts !== undefined ? { putts: o.putts } : {}) }
 }
 function rec(state: RoundState, r: ShotResult, g: ShotGrade = grade(0), category: Category = 'approach'): ShotRecord {
   return { hole: state.holeIndex, from: state.ball, shot: g.chosen.shot, result: r, grade: g, category }

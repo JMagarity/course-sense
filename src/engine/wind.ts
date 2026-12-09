@@ -5,6 +5,7 @@ import { carryForLie } from './shot'
 import {
   CROSS_YDS_PER_MPH_PER_100, HEAD_PCT_PER_MPH, HEIGHT_FACTOR, SPEED_MAX, SPEED_MEAN, SPEED_SD, TAIL_PCT_PER_MPH,
 } from './data/wind'
+import { wedgeShort } from './data/wedges'
 
 /** Wind in mph in the hole's yard frame, pointing where the air pushes the ball. */
 export type Wind = { x: number; y: number }
@@ -29,11 +30,11 @@ export function windSpeed(w: Wind): number {
 }
 
 /**
- * Extra height factor for wedges (Task 2 fills this in: a wedge's loft changes how much wind it feels).
+ * Extra height factor for wedges: a wedge's loft changes how much wind a chip, pitch or lob feels.
  * One place, so the wedge rule lives in one function.
  */
-export function wedgeHeightFactor(_club: ClubId, _swing: Swing): number {
-  return 1
+export function wedgeHeightFactor(club: ClubId, swing: Swing): number {
+  return swing === 'chip' || swing === 'pitch' || swing === 'lob' ? wedgeShort(club).height : 1
 }
 
 /**

@@ -18,7 +18,7 @@ const profile: PlayerProfile = {
 
 function outcomeTo(x: number, y: number, extra: Partial<ShotResult> = {}): HitOutcome {
   const end = { pos: { x, y }, surface: 'fairway' as const }
-  const result: ShotResult = { end, penalty: 0, carryPoint: end.pos, path: [{ x: 0, y: 0 }, end.pos], events: [], ...extra }
+  const result: ShotResult = { end, penalty: 0, carryPoint: end.pos, rest: end.pos, path: [{ x: 0, y: 0 }, end.pos], events: [], ...extra }
   const opt = { shot: { club: 'D', swing: 'full', aim: end.pos }, value: 3, pPenalty: 0, pGreen: 0 } as const
   const grade: ShotGrade = { chosen: opt, best: opt, top3: [opt], decisionCost: 0, execution: 0 }
   return { result, grade, category: 'tee' }

@@ -205,6 +205,88 @@ describe('simulateShot: scenarios', () => {
   })
 })
 
+describe('wedges differ around the green', () => {
+  const ctx = ctxFor(openFairwayHole, 10)
+  const pin = openFairwayHole.pin
+  const fairwaySpot: BallState = { pos: { x: 0, y: 372 }, surface: 'fairway' }
+  const roughSpot: BallState = { pos: { x: 0, y: 372 }, surface: 'rough' }
+  const roll = (r: ShotResult) => dist(r.carryPoint, r.rest)
+
+  it('mean roll of 400 chips from the same spot is ordered PW > GW > SW > LW', () => {
+    const m = (club: ClubId) => mean(sample(ctx, fairwaySpot, { club, swing: 'chip', aim: pin }, 400, 71).map(roll))
+    const [pw, gw, sw, lw] = (['PW', 'GW', 'SW', 'LW'] as ClubId[]).map(m)
+    expect(pw).toBeGreaterThan(gw)
+    expect(gw).toBeGreaterThan(sw)
+    expect(sw).toBeGreaterThan(lw)
+  })
+
+  it('from rough the PW chip is more spread out than the SW chip', () => {
+    const spread = (club: ClubId) =>
+      mean(sample(ctx, roughSpot, { club, swing: 'chip', aim: pin }, 1500, 72).map(r => dist(r.carryPoint, pin)))
+    expect(spread('PW')).toBeGreaterThan(spread('SW'))
+  })
+
+  it('allowedSwings near the green includes lob for SW and LW only', () => {
+    for (const club of ['PW', 'GW', 'SW', 'LW'] as ClubId[]) {
+      const swings = allowedSwings(ctx, roughSpot, club)
+      expect(swings).toEqual(expect.arrayContaining(['chip', 'pitch']))
+      expect(swings.includes('lob')).toBe(club === 'SW' || club === 'LW')
+    }
+  })
+})
+
+describe('simulateShot: rest and intended carry', () => {
+  it('rest equals end.pos on a clean shot', () => {
+    const ctx = ctxFor(openFairwayHole, 0)
+    for (const r of sample(ctx, OPEN_FAIRWAY_BALL, { club: '7i', swing: 'full', aim: openFairwayHole.pin }, 50, 81)) {
+      expect(r.penalty).toBe(0)
+      expect(r.rest).toEqual(r.end.pos)
+      expect(r.intendedCarry).toBeUndefined()
+    }
+  })
+
+  it('on a water shot rest is in the water and end.pos is not', () => {
+    const ctx = ctxFor(parFiveOverWaterHole, 18)
+    const wet = sample(ctx, PAR_FIVE_WATER_BALL, { club: '4i', swing: 'full', aim: parFiveOverWaterHole.pin }, 500, 41)
+      .filter(r => r.events.includes('water'))
+    expect(wet.length).toBeGreaterThan(50)
+    for (const r of wet) {
+      expect(surfaceAt(parFiveOverWaterHole, r.rest)).toBe('water')
+      expect(surfaceAt(parFiveOverWaterHole, r.end.pos)).not.toBe('water')
+    }
+  })
+
+  it('on an OB shot rest is in OB and end.pos is where the ball was hit from', () => {
+    const ctx = ctxFor(tightObTeeHole, 18)
+    const obs = sample(ctx, TIGHT_OB_TEE_BALL, { club: 'D', swing: 'full', aim: { x: 120, y: 200 } }, 200, 31)
+      .filter(r => r.events.includes('ob'))
+    expect(obs.length).toBeGreaterThan(50)
+    for (const r of obs) {
+      expect(surfaceAt(tightObTeeHole, r.rest)).toBe('ob')
+      expect(r.end.pos).toEqual(TIGHT_OB_TEE_BALL.pos)
+    }
+  })
+
+  it('on a tree hit intendedCarry is beyond carryPoint and end.pos is carryPoint', () => {
+    const stand: Hole = {
+      ...openFairwayHole,
+      areas: [...openFairwayHole.areas, { surface: 'trees', points: [
+        { x: -70, y: 262 }, { x: 70, y: 262 }, { x: 70, y: 302 }, { x: -70, y: 302 }] }],
+    }
+    const from: BallState = { pos: { x: 0, y: 235 }, surface: 'fairway' }
+    const hits = sample(ctxFor(stand, 18), from, { club: '7i', swing: 'full', aim: { x: 0, y: 385 } }, 500, 82)
+      .filter(r => r.events.includes('trees'))
+    expect(hits.length).toBeGreaterThan(20)
+    for (const r of hits) {
+      expect(r.intendedCarry).toBeDefined()
+      // equal only when the shot was already short enough to finish inside the canopy
+      expect(dist(from.pos, r.intendedCarry!)).toBeGreaterThanOrEqual(dist(from.pos, r.carryPoint) - 1e-9)
+      expect(r.end.pos).toEqual(r.carryPoint)
+    }
+    expect(hits.some(r => dist(from.pos, r.intendedCarry!) > dist(from.pos, r.carryPoint) + 1)).toBe(true)
+  })
+})
+
 describe('simulateShot: trees are obstacles as well as a lie', () => {
   // A 140 x 40 yd stand (x -70..70, y 262-302); the ball sits inside it 2 yd from its right edge.
   const stand: Hole = {

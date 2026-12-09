@@ -4,6 +4,7 @@ import type { Rng } from './rng'
 import { bearing, dist, firstCrossing, lineBlocked, pointInPolygon, project, surfaceAt } from './geometry'
 import { samplePutts } from './putting'
 import { windEffect, type Wind } from './wind'
+import { wedgeShort } from './data/wedges'
 
 /** `wind` undefined means calm. */
 export type SimContext = { hole: Hole; bag: BagModel; pressure: number; wind?: Wind }
@@ -12,6 +13,10 @@ export type ShotResult = {
   end: BallState
   penalty: number
   carryPoint: Vec2
+  /** Where the ball physically stopped, before any water or OB relief. Equals `end.pos` when there is no penalty. */
+  rest: Vec2
+  /** Set only when trees stopped the ball: the carry point the shot was flying to. */
+  intendedCarry?: Vec2
   path: Vec2[]
   events: ShotEvent[]
   putts?: number
@@ -111,7 +116,8 @@ export function allowedSwings(ctx: SimContext, from: BallState, club: ClubId): S
     swings.push('punch')
   }
   if (WEDGES.includes(club) && dist(from.pos, ctx.hole.pin) < SHORT_GAME_RADIUS) {
-    swings.push('chip', 'pitch', 'lob')
+    swings.push('chip', 'pitch')
+    if (club === 'SW' || club === 'LW') swings.push('lob')
   }
   return swings
 }
@@ -157,7 +163,12 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
     latSdRad = Math.atan2(sdYds * lie.latSd, carryTarget)
     const modeMult = bag.mode === 'learning' ? 0.75 : 1
     mishitProb = SHORT_MISHIT_BASE * modeMult * lie.mishit * pressure
-    rollYds = carryTarget * SHORT_ROLL_FRACTION[shot.swing]
+    const wedge = wedgeShort(shot.club)
+    rollYds = carryTarget * SHORT_ROLL_FRACTION[shot.swing] * wedge.roll
+    if (from.surface === 'rough' || from.surface === 'deep_rough') {
+      distSdYds *= wedge.roughSpread
+      latSdRad = Math.atan2(sdYds * lie.latSd * wedge.roughSpread, carryTarget)
+    }
     surfaceRoll = shortRollFactor
     mishitLatMult = 1
   } else if (isPunch) {
@@ -203,6 +214,7 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
   // 4. trees on the flight path. Trees are obstacles as well as a lie: from inside a stand the
   // check starts TREES_ESCAPE_YDS along the flight line (just clears the ball's own lie), so the ball has to
   // escape the stand; going out the short way is nearly free, straight through it is not.
+  let intendedCarry: Vec2 | undefined
   const flight = dist(from.pos, carryPoint)
   const treeStart = from.surface === 'trees' ? Math.min(TREES_ESCAPE_YDS, flight) : 0
   if (treeStart < flight) {
@@ -212,6 +224,7 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
       const pHit = Math.min(TREE_HIT_CAP, TREE_HIT_MULT[launch] * (1 - Math.exp(-crossing.depth / TREE_DEPTH_SCALE)))
       if (rng.next() < pHit) {
         events.push('trees')
+        intendedCarry = carryPoint
         const along = Math.min(dist(from.pos, carryPoint), dist(from.pos, crossing.point) + 10 * rng.next())
         carryPoint = project(from.pos, angle, along)
         finalPoint = carryPoint
@@ -227,6 +240,7 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
   }
 
   // resolve the final point
+  const rest = finalPoint
   let end: BallState = { pos: finalPoint, surface: surfaceAt(hole, finalPoint) }
   let penalty = 0
 
@@ -244,9 +258,11 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
     end,
     penalty,
     carryPoint,
+    rest,
     path: [from.pos, carryPoint, end.pos],
     events,
   }
+  if (intendedCarry) result.intendedCarry = intendedCarry
   if (end.surface === 'green' && penalty === 0) {
     // 5. putts
     result.putts = samplePutts(dist(end.pos, hole.pin) * 3, bag.handicap, rng)
