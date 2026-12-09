@@ -74,7 +74,7 @@ export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult): Fli
     const cut = lerp2(from, target, frac)
     const zCut = arc(apex, frac)
     segs.push({ phase: 'flight', d: flightD * frac, pos: u => p3(lerp2(from, target, frac * u), arc(apex, frac * u)) })
-    segs.push({ phase: 'drop', d: TREE_DROP, pos: u => p3(cut, zCut * (1 - u * u)) })
+    segs.push({ phase: 'drop', d: TREE_DROP + 0.12 * Math.sqrt(zCut), pos: u => p3(cut, zCut * (1 - u * u)) })
   } else {
     const land = result.carryPoint
     segs.push({ phase: 'flight', d: flightD, pos: u => p3(lerp2(from, land, u), arc(apex, u)) })

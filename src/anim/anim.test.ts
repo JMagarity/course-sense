@@ -144,3 +144,53 @@ describe('screenScale', () => {
     expect(px).toBeCloseTo(3.5, 9)
   })
 })
+
+describe('puttPlan leave bounds across handicaps', () => {
+  it('first leave in [2, 8] ft and later leaves in [1, 4] ft for handicap 0..36', () => {
+    const ball = { x: 0, y: 0 }, pin = { x: 0, y: 8 }
+    for (let h = 0; h <= 36; h++) {
+      for (let s = 1; s <= 10; s++) {
+        const plan = puttPlan(ball, pin, 4, h, s * 31 + h)
+        const ft = (i: number) => Math.hypot(plan.putts[i].to.x - pin.x, plan.putts[i].to.y - pin.y) * 3
+        expect(ft(0)).toBeGreaterThanOrEqual(2 - 1e-9)
+        expect(ft(0)).toBeLessThanOrEqual(8 + 1e-9)
+        for (const i of [1, 2]) {
+          expect(ft(i)).toBeGreaterThanOrEqual(1 - 1e-9)
+          expect(ft(i)).toBeLessThanOrEqual(4 + 1e-9)
+        }
+      }
+    }
+  })
+})
+
+describe('flightPlan continuity', () => {
+  const sweep = (plan: FlightPlan) => {
+    let prev = plan.at(0).pos
+    let dropXY: { x: number; y: number } | null = null
+    for (let t = 1 / 60; t <= plan.duration + 1 / 60; t += 1 / 60) {
+      const cur = plan.at(t)
+      expect(Math.hypot(cur.pos.x - prev.x, cur.pos.y - prev.y, cur.pos.z - prev.z)).toBeLessThan(2)
+      if (cur.phase === 'drop') {
+        dropXY ??= { x: cur.pos.x, y: cur.pos.y }
+        expect(cur.pos.x).toBeCloseTo(dropXY.x, 9)
+        expect(cur.pos.y).toBeCloseTo(dropXY.y, 9)
+      }
+      prev = cur.pos
+    }
+  }
+  it('clean shots have no jumps', () => {
+    for (const [club, swing] of [['D', 'full'], ['SW', 'pitch'], ['7i', 'full']] as [ClubId, Swing][]) {
+      for (let s = 1; s <= 5; s++) sweep(run(openFairwayHole, OPEN_FAIRWAY_BALL, { club, swing, aim: openFairwayHole.pin }, s).plan)
+    }
+  })
+  it('tree hits have no jumps and a vertical drop', () => {
+    let found = 0
+    for (let s = 1; s < 200; s++) {
+      const { plan, r } = run(deepRoughTreesHole, DEEP_ROUGH_TREES_BALL, { club: '7i', swing: 'full', aim: deepRoughTreesHole.pin }, s)
+      if (!r.events.includes('trees')) continue
+      found++
+      sweep(plan)
+    }
+    expect(found).toBeGreaterThan(0)
+  })
+})

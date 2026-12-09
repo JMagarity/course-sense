@@ -20,7 +20,7 @@ export function puttPlan(ballPos: Vec2, pin: Vec2, putts: 1 | 2 | 3 | 4, handica
     const holed = i === putts - 1
     let to = pin
     if (!holed) {
-      const hi = i === 0 ? 5 + Math.max(0, handicap) * 0.15 : 4
+      const hi = i === 0 ? Math.min(8, 5 + Math.max(0, handicap) * 0.15) : 4
       const lo = i === 0 ? 2 : 1
       const leaveFt = lo + rng.next() * (hi - lo)
       const sAlong = rng.next() < 0.5 ? -1 : 1 // short / long
