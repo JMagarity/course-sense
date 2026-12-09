@@ -2,15 +2,16 @@
 import { describe, it, expect } from 'vitest'
 import { bestOption, evaluateOption, gradeShot, searchSeeds, type OptionEval } from './evaluate'
 import { buildValueGrid, valueAt, type ValueGrid } from './valueGrid'
-import { candidateOptions, lineBlocked } from './options'
+import { candidateOptions, lineBlocked, nominalCarry } from './options'
 import { buildBag } from './player'
 import { simulateShot, type SimContext } from './shot'
 import { makeRng } from './rng'
 import { dist, surfaceAt } from './geometry'
 import type { BallState, ClubId, Hole, ShotInput } from './types'
+import { CALM, type Wind } from './wind'
 import {
   deepRoughTreesHole, DEEP_ROUGH_TREES_BALL, deepRoughForestHole, DEEP_ROUGH_FOREST_BALL, openFairwayHole, OPEN_FAIRWAY_BALL,
-  tightObTeeHole, TIGHT_OB_TEE_BALL, parFiveOverWaterHole, PAR_FIVE_WATER_BALL,
+  tightObTeeHole, TIGHT_OB_TEE_BALL, parFiveOverWaterHole, PAR_FIVE_WATER_BALL, waterRightGreenHole, WATER_RIGHT_GREEN_BALL,
 } from '../course/fixtures'
 
 const ALL: ClubId[] = ['D', '3W', '5W', '4i', '5i', '6i', '7i', '8i', '9i', 'PW', 'GW', 'SW', 'LW', 'P']
@@ -143,4 +144,34 @@ describe('scenarios', () => {
       }
     })
   })
+})
+
+// Spec "Validation": the best play accounts for the wind (explicit wind on SimContext; grid built in that wind).
+describe('wind scenarios', () => {
+  const windCtx = (hole: Hole, handicap: number, wind: Wind): SimContext => ({ ...ctxFor(hole, handicap), wind })
+  const bestIn = (hole: Hole, ball: BallState, handicap: number, wind: Wind) => {
+    const ctx = windCtx(hole, handicap, wind)
+    const grid = buildValueGrid(ctx, { seed: 1 })
+    return { ctx, best: bestOption(ctx, grid, ball, makeRng(1), N) }
+  }
+
+  it('a strong 15 mph headwind on an approach makes a longer club the best play', () => {
+    // Play is toward +y, so a headwind blows toward -y.
+    const calm = bestIn(openFairwayHole, OPEN_FAIRWAY_BALL, 0, CALM)
+    const head = bestIn(openFairwayHole, OPEN_FAIRWAY_BALL, 0, { x: 0, y: -15 })
+    const carry = (r: typeof calm) => r.ctx.bag.clubs.find(c => c.id === r.best.shot.club)!.carry
+    console.log(`headwind approach: calm ${fmt(calm.best)} (carry ${carry(calm)}), 15 mph into ${fmt(head.best)} (carry ${carry(head)})`)
+    expect(carry(head)).toBeGreaterThan(carry(calm))
+    // and the swing itself carries further (a 3/4 of a longer club counts; a softer swing of the same club does not)
+    const swingCarry = (r: typeof calm) => nominalCarry(r.ctx.bag.clubs.find(c => c.id === r.best.shot.club)!, r.best.shot.swing)
+    expect(swingCarry(head)).toBeGreaterThan(swingCarry(calm))
+  }, 120_000)
+
+  it('a strong 15 mph crosswind toward water moves the best aim away from the water', () => {
+    // Scratch golfer; the pond is right of the green and the wind blows toward it (+x).
+    const calm = bestIn(waterRightGreenHole, WATER_RIGHT_GREEN_BALL, 0, CALM)
+    const cross = bestIn(waterRightGreenHole, WATER_RIGHT_GREEN_BALL, 0, { x: 15, y: 0 })
+    console.log(`crosswind toward water: calm ${fmt(calm.best)}, 15 mph toward the water ${fmt(cross.best)}`)
+    expect(cross.best.shot.aim.x).toBeLessThan(calm.best.shot.aim.x - 6) // at least half the safe-side offset
+  }, 120_000)
 })

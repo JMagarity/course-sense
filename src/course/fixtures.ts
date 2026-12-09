@@ -93,3 +93,14 @@ export const deepRoughForestHole: Hole = {
   areas: deepRoughTreesHole.areas.map(a => (a.surface === 'trees' ? area('trees', rect(-70, 262, 70, 302)) : a)),
 }
 export const DEEP_ROUGH_FOREST_BALL: BallState = { pos: { x: 0, y: 235 }, surface: 'deep_rough' }
+
+/**
+ * Par 4, 400 yd, openFairwayHole with a pond hugging the right of the green (x 16..90, y 360..440):
+ * a crosswind toward the water is the risk on the approach from the fairway 165 out.
+ */
+export const waterRightGreenHole: Hole = {
+  ...openFairwayHole,
+  number: 6,
+  areas: [...openFairwayHole.areas.slice(0, 3), area('water', rect(16, 360, 90, 440)), openFairwayHole.areas[3]],
+}
+export const WATER_RIGHT_GREEN_BALL: BallState = { pos: { x: 0, y: 235 }, surface: 'fairway' }
