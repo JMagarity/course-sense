@@ -3,8 +3,10 @@ import type { BagModel, ClubSpec } from './player'
 import type { Rng } from './rng'
 import { bearing, dist, firstCrossing, lineBlocked, pointInPolygon, project, surfaceAt } from './geometry'
 import { samplePutts } from './putting'
+import { windEffect, type Wind } from './wind'
 
-export type SimContext = { hole: Hole; bag: BagModel; pressure: number }
+/** `wind` undefined means calm. */
+export type SimContext = { hole: Hole; bag: BagModel; pressure: number; wind?: Wind }
 export type ShotEvent = 'mishit' | 'trees' | 'water' | 'ob' | 'holed_out_putts'
 export type ShotResult = {
   end: BallState
@@ -124,6 +126,7 @@ export function allowedSwings(ctx: SimContext, from: BallState, club: ClubId): S
  * Full-swing, partial and punch shots always travel the club's distance along
  * the aim line; the aim's distance is never used (Review Focus 2). Short-game
  * shots (chip/pitch/lob) travel the clamped distance to the aim.
+ * Wind (ctx.wind) uses no draws: it adjusts the drawn carry and angle after step 3, before mishit scaling.
  */
 export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, rng: Rng): ShotResult {
   const { hole, bag, pressure } = ctx
@@ -181,7 +184,12 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
 
   // 2-3. carry and direction
   let carry = carryTarget + distSdYds * rng.normal()
-  const angle = aimBearing + latSdRad * rng.normal() * (mishit ? mishitLatMult : 1)
+  let angle = aimBearing + latSdRad * rng.normal() * (mishit ? mishitLatMult : 1)
+  if (ctx.wind && (ctx.wind.x !== 0 || ctx.wind.y !== 0)) {
+    const w = windEffect(ctx.wind, aimBearing, Math.max(0, carry), shot.swing, shot.club)
+    carry = w.carry
+    angle += Math.atan2(w.lateral, Math.max(1e-9, w.carry))
+  }
   if (mishit) carry *= 0.2 + 0.4 * rng.next()
   if (isPunch) carry = clamp(carry, PUNCH_CARRY_RANGE[0], PUNCH_CARRY_RANGE[1])
   carry = Math.max(0, carry)
