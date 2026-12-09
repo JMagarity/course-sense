@@ -28,6 +28,7 @@ export function recordFinishedRound(round: RoundState, course: Course): void {
     courseName: round.courseName,
     handicap: round.profile.handicap,
     worstSnapshots: worst,
+    wind: round.wind ?? false,
   })
 }
 

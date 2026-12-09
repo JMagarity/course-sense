@@ -118,8 +118,9 @@ type CellPlan = { options: ShotInput[]; inPlay: boolean }
 /**
  * Pruned option set used inside the grid (ruling R4: the build budget wins over exhaustive
  * enumeration; candidateOptions stays exhaustive for grading). From a cell `d` yd out:
- *  - Inside 50 yd with a wedge in the bag: chip, pitch and lob with one wedge, aimed at the pin
- *    (short-game dispersion does not depend on which wedge).
+ *  - Inside 50 yd with a wedge in the bag: chip, pitch and lob, each with the last (highest-lofted)
+ *    bag wedge whose allowedSwings permits that swing (wedges differ, and lob is only allowed with
+ *    SW/LW; a swing no wedge permits is skipped), aimed at the pin. At most three options.
  *  - Full-swing shots matched to three target distances: d (go for it), d-50 and d-100
  *    (layups that leave a full or partial wedge), plus the longest club when the pin is out of
  *    reach. Each target takes the shot whose nominal carry+roll is nearest it. Partial swings
@@ -158,8 +159,10 @@ export function planCell(ctx: SimContext, ball: BallState, inPlay: boolean, cent
   const wedges = clubs.filter(c => WEDGES.includes(c.id))
   const shortGame = d < SHORT_GAME_RADIUS && wedges.length > 0
   if (shortGame) {
-    const w = wedges[wedges.length - 1]
-    for (const swing of ['chip', 'pitch', 'lob'] as Swing[]) addShot({ club: w, swing, total: d })
+    for (const swing of ['chip', 'pitch', 'lob'] as Swing[]) {
+      const w = [...wedges].reverse().find(c => swingsOf(c.id).includes(swing))
+      if (w) addShot({ club: w, swing, total: d })
+    }
   }
 
   const fullPool: Shot[] = clubs.filter(fullOk)

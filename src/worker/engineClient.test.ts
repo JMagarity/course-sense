@@ -10,6 +10,8 @@ import type { WorkerOut } from './messages'
 import { openFairwayHole, OPEN_FAIRWAY_BALL } from '../course/fixtures'
 import type { PlayerProfile } from '../engine/player'
 import type { Course } from '../engine/types'
+import { holeWind, windSpeed } from '../engine/wind'
+import { loadCourse } from '../course/course'
 
 const course: Course = { name: 'Tiny', holes: [openFairwayHole] }
 const profile: PlayerProfile = { handicap: 12, carryOverrides: {}, inBag: ['D', '5i', '7i', '9i', 'PW', 'SW'], mode: 'real' }
@@ -87,7 +89,7 @@ describe('EngineClient with an in-process worker', () => {
     const builtAtPost: number[] = []
     const post = (m: WorkerOut) => { posts.push(m); builtAtPost.push(build.mock.calls.length) }
     build.mockClear()
-    handleMessage({ type: 'init', reqId: 1, course: two, profile, seed: 3 }, post)
+    handleMessage({ type: 'init', reqId: 1, course: two, profile, seed: 3, wind: false }, post)
     handleMessage({ type: 'loadHole', reqId: 2, holeIndex: 0 }, post)
     expect(posts.map(p => p.type)).toEqual(['ready', 'holeReady'])
     // Nothing is prebuilt while the player is on the tee, however long we wait.
@@ -115,4 +117,24 @@ describe('engine.worker import', () => {
     expect(typeof handleMessage).toBe('function')
     expect((globalThis as { onmessage?: unknown }).onmessage ?? null).toBeNull()
   })
+})
+
+describe('wind in the worker', () => {
+  it('a windy session changes the same long shot; a calm one matches no-wind', async () => {
+    const seed = 21
+    const hole = loadCourse().holes.find(h => windSpeed(holeWind(seed, h.number)) > 5)!
+    expect(hole).toBeDefined()
+    const one: Course = { name: 'One', holes: [hole] }
+    const ball = { pos: { ...hole.tee }, surface: 'tee' as const }
+    const drive = { club: 'D' as const, swing: 'full' as const, aim: { x: hole.pin.x, y: hole.pin.y } }
+    const run = async (wind?: boolean) => {
+      const client = new EngineClient(fakeWorker() as unknown as Worker)
+      await client.init(one, profile, seed, wind)
+      await client.loadHole(0)
+      return client.hit(ball, drive, 0)
+    }
+    const calm = await run(false), calmDefault = await run(), windy = await run(true)
+    expect(calmDefault.result).toEqual(calm.result)
+    expect(windy.result.end).not.toEqual(calm.result.end)
+  }, 60000)
 })

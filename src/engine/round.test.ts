@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { loadCourse } from '../course/course'
+import { CALM, holeWind } from './wind'
 import type { BallState, Hole, Mode } from './types'
 import type { PlayerProfile } from './player'
 import type { ShotResult } from './shot'
 import type { OptionEval, ShotGrade } from './evaluate'
 import {
-  applyShot, categorize, newRound, summarize,
+  acknowledgeHole, applyShot, categorize, newRound, roundWind, summarize,
   type Category, type RoundState, type ShotRecord,
 } from './round'
 
@@ -208,5 +209,49 @@ describe('categorize', () => {
   it('everything else is approach', () => {
     expect(categorize(mk(4), at(200, 'fairway'), false, false)).toBe('approach')
     expect(categorize(mk(4), at(200, 'rough'), false, false)).toBe('approach')
+  })
+})
+
+describe('hole end and wind', () => {
+  it('finishing a hole sets holeEnd and acknowledgeHole clears it', () => {
+    let s = newRound(course, profile, 1)
+    expect(s.holeEnd ?? null).toBeNull()
+    s = applyShot(s, course, rec(s, result({ surface: 'green', putts: 2 })))
+    expect(s.holeEnd).toEqual({ holeIndex: 0 })
+    expect(s.holeIndex).toBe(1)
+    s = acknowledgeHole(s)
+    expect(s.holeEnd).toBeNull()
+  })
+
+  it('finishing the last hole sets finished and holeEnd', () => {
+    let s = { ...newRound(course, profile, 1), holeIndex: course.holes.length - 1 }
+    s = applyShot(s, course, rec(s, result({ surface: 'green', putts: 2 })))
+    expect(s.finished).toBe(true)
+    expect(s.holeEnd).toEqual({ holeIndex: course.holes.length - 1 })
+  })
+
+  it('a hole that is not finished leaves holeEnd alone', () => {
+    let s = newRound(course, profile, 1)
+    s = applyShot(s, course, rec(s, result()))
+    expect(s.holeEnd ?? null).toBeNull()
+  })
+
+  it('newRound records the wind flag; roundWind is the hole wind when on, CALM when off', () => {
+    const on = newRound(course, profile, 7, 0, { wind: true })
+    const off = newRound(course, profile, 7, 0)
+    expect(on.wind).toBe(true)
+    expect(roundWind(on, course.holes[2])).toEqual(holeWind(7, course.holes[2].number))
+    expect(roundWind(off, course.holes[2])).toEqual(CALM)
+  })
+
+  it('a legacy round without wind or holeEnd still plays, with wind off', () => {
+    const legacy = JSON.parse(JSON.stringify(newRound(course, profile, 3))) as Record<string, unknown>
+    delete legacy.wind
+    delete legacy.holeEnd
+    let s = legacy as unknown as RoundState
+    expect(roundWind(s, course.holes[0])).toEqual(CALM)
+    s = applyShot(s, course, rec(s, result({ surface: 'green', putts: 2 })))
+    expect(s.holeIndex).toBe(1)
+    expect(s.holeEnd).toEqual({ holeIndex: 0 })
   })
 })

@@ -112,7 +112,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
     let cancelled = false
     setLoading(true)
     setError(null)
-    const init = (initRef.current ??= client.init(course, profile, seed))
+    const init = (initRef.current ??= client.init(course, profile, seed, round?.wind ?? false))
     init
       .then(() => client.loadHole(holeIndex))
       .then(() => { if (!cancelled) setLoading(false) })

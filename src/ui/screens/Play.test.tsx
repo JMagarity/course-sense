@@ -79,7 +79,7 @@ describe('Play', () => {
     render(<Play client={client} onExit={() => {}} animate={false} />)
     expect(screen.getByText(/walking to the tee/i)).toBeTruthy()
     await waitFor(() => expect(client.loadHole).toHaveBeenCalledWith(3))
-    expect(client.init).toHaveBeenCalledWith(expect.objectContaining({ name: course.name }), r.profile, 777)
+    expect(client.init).toHaveBeenCalledWith(expect.objectContaining({ name: course.name }), r.profile, 777, false)
     await waitFor(() => expect(screen.queryByText(/walking to the tee/i)).toBeNull())
     expect(screen.getByTestId('stroke').textContent).toBe('3')
   })
@@ -154,7 +154,7 @@ describe('Play', () => {
   })
 
   it('holds feedback until the hole is done, then shows the cards in sequence', async () => {
-    saveSettings({ holdFeedback: true, mode: 'real' })
+    saveSettings({ holdFeedback: true, mode: 'real', wind: true, shotCamera: true })
     const hole = course.holes[0]
     const client = fakeClient()
     client.hit.mockResolvedValueOnce(outcomeTo(0, 250) as never).mockResolvedValueOnce(sinkPutt(hole) as never)

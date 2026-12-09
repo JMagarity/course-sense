@@ -2,7 +2,7 @@ import type { PlayerProfile } from './engine/player'
 import type { RoundState, RoundSummary, ShotRecord } from './engine/round'
 import type { Mode } from './engine/types'
 
-export type Settings = { holdFeedback: boolean; mode: Mode }
+export type Settings = { holdFeedback: boolean; mode: Mode; wind: boolean; shotCamera: boolean }
 /** A stored round: the summary without its `worst` list (the shots live once, in worstSnapshots). */
 export type RoundSummaryRecord = Omit<RoundSummary, 'worst'> & {
   id: string
@@ -10,6 +10,8 @@ export type RoundSummaryRecord = Omit<RoundSummary, 'worst'> & {
   courseName: string
   handicap: number
   worstSnapshots: ShotRecord[]
+  /** Wind was on for this round. Missing on older records (wind off). */
+  wind?: boolean
 }
 
 const KEYS = {
@@ -19,7 +21,14 @@ const KEYS = {
   history: 'cs.history.v1',
 } as const
 
-export const DEFAULT_SETTINGS: Settings = { holdFeedback: false, mode: 'real' }
+const prefersReducedMotion = (): boolean => {
+  try { return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches } catch { return false }
+}
+
+/** Defaults for any setting a saved object lacks. The shot camera starts off for people who prefer reduced motion. */
+export function defaultSettings(): Settings {
+  return { holdFeedback: false, mode: 'real', wind: true, shotCamera: !prefersReducedMotion() }
+}
 
 /** Parsed JSON for a key, or undefined when missing, unreadable or corrupt. */
 function read(key: string): unknown {
@@ -50,10 +59,13 @@ export function saveProfile(p: PlayerProfile): void { write(KEYS.profile, p) }
 
 export function loadSettings(): Settings {
   const v = read(KEYS.settings)
-  if (!isObj(v)) return { ...DEFAULT_SETTINGS }
+  const d = defaultSettings()
+  if (!isObj(v)) return d
   return {
-    holdFeedback: typeof v.holdFeedback === 'boolean' ? v.holdFeedback : DEFAULT_SETTINGS.holdFeedback,
-    mode: v.mode === 'real' || v.mode === 'learning' ? v.mode : DEFAULT_SETTINGS.mode,
+    holdFeedback: typeof v.holdFeedback === 'boolean' ? v.holdFeedback : d.holdFeedback,
+    mode: v.mode === 'real' || v.mode === 'learning' ? v.mode : d.mode,
+    wind: typeof v.wind === 'boolean' ? v.wind : d.wind,
+    shotCamera: typeof v.shotCamera === 'boolean' ? v.shotCamera : d.shotCamera,
   }
 }
 export function saveSettings(s: Settings): void { write(KEYS.settings, s) }

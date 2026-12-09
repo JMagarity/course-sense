@@ -6,7 +6,7 @@ import type { Category } from '../engine/round'
 
 /** Requests carry a reqId; the worker echoes it on the reply so the client can match promises. */
 export type WorkerIn =
-  | { type: 'init'; reqId: number; course: Course; profile: PlayerProfile; seed: number }
+  | { type: 'init'; reqId: number; course: Course; profile: PlayerProfile; seed: number; wind: boolean }
   | { type: 'loadHole'; reqId: number; holeIndex: number }
   /** `stroke` = strokes already taken on the hole; seeds the shot's rng so a resumed round replays. */
   | { type: 'hit'; reqId: number; ball: BallState; shot: ShotInput; stroke?: number }

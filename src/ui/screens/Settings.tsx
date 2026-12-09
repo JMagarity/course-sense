@@ -30,6 +30,22 @@ export function Settings({ onExit, onEditBag }: Props) {
           <span className="muted block">Read every shot's feedback together once the hole is done.</span>
         </span>
       </label>
+      <label className="setting">
+        <input type="checkbox" checked={settings.wind}
+          onChange={e => update({ wind: e.target.checked })} />
+        <span>
+          <span className="setting-name">Wind</span>
+          <span className="muted block">Each hole gets its own wind; takes effect from your next round.</span>
+        </span>
+      </label>
+      <label className="setting">
+        <input type="checkbox" checked={settings.shotCamera}
+          onChange={e => update({ shotCamera: e.target.checked })} />
+        <span>
+          <span className="setting-name">Shot camera</span>
+          <span className="muted block">Follow each shot in 3D. Turn off for a faster round.</span>
+        </span>
+      </label>
       <hr />
       <div><button onClick={onEditBag}>Edit bag</button></div>
       <div><button className="primary" onClick={onExit}>Done</button></div>

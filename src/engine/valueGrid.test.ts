@@ -175,6 +175,18 @@ describe('grid options (planCell)', () => {
   })
 })
 
+describe('grid short-game wedges', () => {
+  it('with only PW and GW in the bag, a cell near the green offers no lob', () => {
+    const bag = buildBag({ handicap: 18, carryOverrides: {}, inBag: ['D', '7i', 'PW', 'GW', 'P'], mode: 'real' })
+    const ctx: SimContext = { hole: openFairwayHole, bag, pressure: 1 }
+    const pin = openFairwayHole.pin
+    const ball = ballAt(openFairwayHole, { x: pin.x, y: pin.y - 25 })
+    const { options } = planCell(ctx, ball, true, greenCenter(openFairwayHole))
+    expect(options.some(o => o.swing === 'chip' || o.swing === 'pitch')).toBe(true)
+    expect(options.filter(o => o.swing === 'lob')).toEqual([])
+  })
+})
+
 describe('performance', () => {
   // Holes 4 and 18 (doglegs with big tree stands) are the slowest to simulate.
   for (const number of [4, 18]) {

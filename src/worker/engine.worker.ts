@@ -7,6 +7,7 @@ import { categorize } from '../engine/round'
 import { lineBlocked } from '../engine/options'
 import { makeRng, shotSeed } from '../engine/rng'
 import { GRID_SEED } from '../engine/calibration'
+import { CALM, holeWind, type Wind } from '../engine/wind'
 import type { WorkerIn, WorkerOut } from './messages'
 
 type State = {
@@ -14,6 +15,7 @@ type State = {
   profile: PlayerProfile
   bag: BagModel
   seed: number
+  wind: boolean
   holeIndex: number
   grids: Map<number, ValueGrid>
   /** Hole index whose next-hole prebuild is still waiting for that hole's first shot to be answered. */
@@ -22,11 +24,13 @@ type State = {
 
 let state: State | null = null
 
+const windFor = (s: State, hole: Course['holes'][number]): Wind => (s.wind ? holeWind(s.seed, hole.number) : CALM)
+
 function gridFor(s: State, i: number): ValueGrid {
   let g = s.grids.get(i)
   if (!g) {
     const hole = s.course.holes[i]
-    g = buildValueGrid({ hole, bag: s.bag, pressure: 1 }, { seed: GRID_SEED + hole.number })
+    g = buildValueGrid({ hole, bag: s.bag, pressure: 1, wind: windFor(s, hole) }, { seed: GRID_SEED + hole.number })
     s.grids.set(i, g)
   }
   return g
@@ -39,7 +43,7 @@ export function handleMessage(msg: WorkerIn, post: (m: WorkerOut) => void): void
       case 'init': {
         state = {
           course: msg.course, profile: msg.profile, bag: buildBag(msg.profile),
-          seed: msg.seed, holeIndex: -1, grids: new Map(), prebuildFor: null,
+          seed: msg.seed, wind: msg.wind, holeIndex: -1, grids: new Map(), prebuildFor: null,
         }
         post({ type: 'ready', reqId: msg.reqId })
         return
@@ -67,7 +71,7 @@ export function handleMessage(msg: WorkerIn, post: (m: WorkerOut) => void): void
         const hole = s.course.holes[s.holeIndex]
         const grid = gridFor(s, s.holeIndex)
         const stroke = msg.stroke ?? 0
-        const ctx: SimContext = { hole, bag: s.bag, pressure: 1 }
+        const ctx: SimContext = { hole, bag: s.bag, pressure: 1, wind: windFor(s, hole) }
         const rng = makeRng(shotSeed(s.seed, hole.number, stroke))
         const result = simulateShot(ctx, msg.ball, msg.shot, rng)
         const grade = gradeShot(ctx, grid, msg.ball, msg.shot, result, rng)

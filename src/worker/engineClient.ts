@@ -45,8 +45,8 @@ export class EngineClient {
     })
   }
 
-  async init(course: Course, profile: PlayerProfile, seed: number): Promise<void> {
-    await this.request(reqId => ({ type: 'init', reqId, course, profile, seed }))
+  async init(course: Course, profile: PlayerProfile, seed: number, wind = false): Promise<void> {
+    await this.request(reqId => ({ type: 'init', reqId, course, profile, seed, wind }))
   }
 
   async loadHole(i: number): Promise<void> {

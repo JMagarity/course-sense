@@ -3,6 +3,7 @@ import type { PlayerProfile } from './player'
 import type { ShotResult } from './shot'
 import type { ShotGrade } from './evaluate'
 import { dist } from './geometry'
+import { CALM, holeWind, type Wind } from './wind'
 
 export type Category = 'tee' | 'approach' | 'recovery' | 'around_green'
 
@@ -28,6 +29,10 @@ export type RoundState = {
   shots: ShotRecord[]
   finished: boolean
   startedAt: number
+  /** Hole wind on for this round. Undefined (a legacy round) means off. */
+  wind?: boolean
+  /** Set when a hole completes (including the last) until the UI acknowledges it. */
+  holeEnd?: { holeIndex: number } | null
 }
 
 export type RoundSummary = {
@@ -61,7 +66,9 @@ export function categorize(hole: Hole, ball: BallState, lineBlockedToPin: boolea
 
 let idCounter = 0
 
-export function newRound(course: Course, profile: PlayerProfile, seed: number, now: number = Date.now()): RoundState {
+export function newRound(
+  course: Course, profile: PlayerProfile, seed: number, now: number = Date.now(), opts: { wind?: boolean } = {},
+): RoundState {
   const first = course.holes[0]
   return {
     id: `${now.toString(36)}-${seed}-${(idCounter++).toString(36)}`,
@@ -76,7 +83,19 @@ export function newRound(course: Course, profile: PlayerProfile, seed: number, n
     shots: [],
     finished: false,
     startedAt: now,
+    wind: opts.wind ?? false,
+    holeEnd: null,
   }
+}
+
+/** The wind for a hole of this round: its seeded hole wind when wind is on, calm otherwise (and for legacy rounds). */
+export function roundWind(state: RoundState, hole: Hole): Wind {
+  return state.wind ? holeWind(state.seed, hole.number) : CALM
+}
+
+/** Clears the hole-end marker once the player has seen the hole's result. */
+export function acknowledgeHole(state: RoundState): RoundState {
+  return { ...state, holeEnd: null }
 }
 
 export function applyShot(state: RoundState, course: Course, record: ShotRecord): RoundState {
@@ -99,13 +118,14 @@ export function applyShot(state: RoundState, course: Course, record: ShotRecord)
 
   const next = state.holeIndex + 1
   if (next >= course.holes.length) {
-    return { ...state, shots, scores, pickedUp, holeStrokes: 0, ball: result.end, finished: true }
+    return { ...state, shots, scores, pickedUp, holeStrokes: 0, ball: result.end, finished: true, holeEnd: { holeIndex: state.holeIndex } }
   }
   return {
     ...state, shots, scores, pickedUp,
     holeIndex: next,
     holeStrokes: 0,
     ball: { pos: { ...course.holes[next].tee }, surface: 'tee' },
+    holeEnd: { holeIndex: state.holeIndex },
   }
 }
 

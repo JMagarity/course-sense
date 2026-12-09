@@ -39,13 +39,13 @@ describe('App rounds', () => {
 
   it('New round saves a round in the settings mode and opens play', () => {
     saveProfile(profile)
-    saveSettings({ holdFeedback: false, mode: 'learning' })
+    saveSettings({ holdFeedback: false, mode: 'learning', wind: true, shotCamera: true })
     render(<App client={client} />)
     fireEvent.click(screen.getByRole('button', { name: /new round/i }))
     const r = loadActiveRound()!
     expect(r.profile.mode).toBe('learning')
     expect(Number.isInteger(r.seed)).toBe(true)
-    expect(client.init).toHaveBeenCalledWith(expect.anything(), r.profile, r.seed)
+    expect(client.init).toHaveBeenCalledWith(expect.anything(), r.profile, r.seed, true)
   })
 
   it('offers Resume when a round is saved and keeps its seed', () => {
