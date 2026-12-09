@@ -22,13 +22,13 @@ describe('holeWind', () => {
   const winds = Array.from({ length: 2000 }, (_, i) => holeWind(1000 + Math.floor(i / 18), (i % 18) + 1))
   const speeds = winds.map(windSpeed).sort((a, b) => a - b)
 
-  it('speeds lie in [0, 20], median 6-10, at least 60% in 4-12 mph', () => {
+  it('speeds lie in [0, 20], median 3.5-6.5, at least 60% in 2-9 mph (tuned: mean 5, sd 2.5)', () => {
     expect(speeds[0]).toBeGreaterThanOrEqual(0)
     expect(speeds[speeds.length - 1]).toBeLessThanOrEqual(20 + 1e-9)
     const median = speeds[speeds.length >> 1]
-    expect(median).toBeGreaterThanOrEqual(6)
-    expect(median).toBeLessThanOrEqual(10)
-    expect(speeds.filter(s => s >= 4 && s <= 12).length / speeds.length).toBeGreaterThanOrEqual(0.6)
+    expect(median).toBeGreaterThanOrEqual(3.5)
+    expect(median).toBeLessThanOrEqual(6.5)
+    expect(speeds.filter(s => s >= 2 && s <= 9).length / speeds.length).toBeGreaterThanOrEqual(0.6)
   })
 
   it('directions cover all four quadrants, each 20-30%', () => {
@@ -53,17 +53,17 @@ describe('windEffect', () => {
     expect(150 - windEffect(head, 0, 150, 'full', '7i').carry).toBeGreaterThan(windEffect(tail, 0, 150, 'full', '7i').carry - 150)
   })
 
-  it('a 10 mph wind from the left drifts a 150 yd full shot 9 yd right, with no carry change', () => {
+  it('a 10 mph wind from the left drifts a 150 yd full shot 6 yd right (cross 0.4, tuned), with no carry change', () => {
     const e = windEffect(fromLeft, 0, 150, 'full', '7i')
-    expect(e.lateral).toBeCloseTo(9, 0)
+    expect(e.lateral).toBeCloseTo(6, 0)
     expect(e.carry).toBeCloseTo(150, 5)
-    expect(windEffect({ x: -10, y: 0 }, 0, 150, 'full', '7i').lateral).toBeCloseTo(-9, 0)
+    expect(windEffect({ x: -10, y: 0 }, 0, 150, 'full', '7i').lateral).toBeCloseTo(-6, 0)
   })
 
   it('works relative to the aim bearing', () => {
     // aiming due east (+x): a wind pushing -y is from the left, drifting right of the line
     const e = windEffect({ x: 0, y: -10 }, Math.PI / 2, 150, 'full', '7i')
-    expect(e.lateral).toBeCloseTo(9, 0)
+    expect(e.lateral).toBeCloseTo(6, 0)
     expect(e.carry).toBeCloseTo(150, 5)
   })
 

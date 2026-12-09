@@ -1,7 +1,7 @@
 // Bot round runner for the calibration test (Task 9): a bot that always plays bestOption, through
 // the real round reducer, with the stats calibration checks against real handicap scoring.
-import type { BallState, Course } from './types'
-import { buildBag, type PlayerProfile } from './player'
+import type { BallState, Course, Hole } from './types'
+import { buildBag, type BagModel, type PlayerProfile } from './player'
 import type { SimContext } from './shot'
 import { simulateShot } from './shot'
 import { buildValueGrid, valueAt, type ValueGrid } from './valueGrid'
@@ -9,6 +9,7 @@ import { bestOption, type ShotGrade } from './evaluate'
 import { applyShot, categorize, newRound, summarize, type RoundSummary } from './round'
 import { lineBlocked } from './geometry'
 import { makeRng, shotSeed } from './rng'
+import { holeWind } from './wind'
 
 export type BotRound = {
   summary: RoundSummary
@@ -24,29 +25,39 @@ export type BotRound = {
 
 /** Samples per option for the bot's search (brief: n = 150, to keep runtime reasonable). */
 export const BOT_SAMPLES = 150
-/** Seed of the value grid for hole k is GRID_SEED + k: grids are fixed per (hole, bag). */
+/** Seed of the value grid for hole k is GRID_SEED + k: grids are fixed per (hole, bag, wind). */
 export const GRID_SEED = 4242
 
+/** The context for one hole: calm without a windSeed, else holeWind(windSeed, hole.number). */
+function holeContext(hole: Hole, bag: BagModel, windSeed?: number): SimContext {
+  return windSeed === undefined ? { hole, bag, pressure: 1 } : { hole, bag, pressure: 1, wind: holeWind(windSeed, hole.number) }
+}
+
 /**
- * One value grid per hole for this profile's bag. Grids depend only on (hole, bag), so a caller
- * playing many rounds with one profile builds them once and passes them to every botRound.
+ * One value grid per hole for this profile's bag (and wind, if windSeed is given). Grids depend
+ * only on (hole, bag, wind), so a caller playing many rounds with one profile and wind seed builds
+ * them once and passes them to every botRound with that wind seed.
  */
-export function buildCourseGrids(course: Course, profile: PlayerProfile): ValueGrid[] {
+export function buildCourseGrids(course: Course, profile: PlayerProfile, windSeed?: number): ValueGrid[] {
   const bag = buildBag(profile)
-  return course.holes.map(hole => buildValueGrid({ hole, bag, pressure: 1 }, { seed: GRID_SEED + hole.number }))
+  return course.holes.map(hole => buildValueGrid(holeContext(hole, bag, windSeed), { seed: GRID_SEED + hole.number }))
 }
 
 /**
  * Plays a full round with the bot: every shot is bestOption (n = BOT_SAMPLES) from the current
  * ball, simulated and applied with the real round reducer. Each shot (search and simulation) draws
  * from its own rng, makeRng(shotSeed(seed, hole, strokes so far)). Deterministic per seed (and grids).
+ * With windSeed given, each hole plays in holeWind(windSeed, hole.number); grids, if passed, must
+ * have been built with the same windSeed. Shot seeds still come from `seed` alone.
  * The ShotRecord grade is built directly from bestOption instead of calling gradeShot: the bot's
  * chosen shot is the best play, so gradeShot would re-run the same search and return
  * chosen = best and decisionCost = 0; only top3 is reduced to the single best play.
  */
-export function botRound(course: Course, profile: PlayerProfile, seed: number, grids?: ValueGrid[]): BotRound {
+export function botRound(
+  course: Course, profile: PlayerProfile, seed: number, grids?: ValueGrid[], windSeed?: number,
+): BotRound {
   const bag = buildBag(profile)
-  const g = grids ?? buildCourseGrids(course, profile)
+  const g = grids ?? buildCourseGrids(course, profile, windSeed)
   let state = newRound(course, profile, seed, 0)
   let fairwaysHit = 0, fairwayChances = 0, gir = 0, penalties = 0
 
@@ -54,7 +65,7 @@ export function botRound(course: Course, profile: PlayerProfile, seed: number, g
     const holeIndex = state.holeIndex
     const hole = course.holes[holeIndex]
     const grid = g[holeIndex]
-    const ctx: SimContext = { hole, bag, pressure: 1 }
+    const ctx = holeContext(hole, bag, windSeed)
     const from: BallState = state.ball
     // A tee shot is any shot played from the tee, so a re-tee after OB still counts as one.
     const isFirst = from.surface === 'tee'

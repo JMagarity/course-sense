@@ -9,6 +9,8 @@ import type { ClubId, Mode } from './types'
 const ALL: ClubId[] = ['D', '3W', '5W', '4i', '5i', '6i', '7i', '8i', '9i', 'PW', 'GW', 'SW', 'LW', 'P']
 const ROUNDS = 20
 const BASE_SEED = 9000
+/** Round i plays in the wind of WIND_POOL[i % 4]; grids are built once per (profile, wind seed). */
+const WIND_POOL = [11, 22, 33, 44]
 
 type Band = { hcp: number; score: [number, number]; fairways: [number, number]; gir: [number, number]; penalties: [number, number] }
 // Band rulings (controller): 0 hcp score 71-77 (20-round SE ~0.8-1 stroke; 40-round estimate 73.9).
@@ -29,9 +31,12 @@ const profileFor = (handicap: number, mode: Mode): PlayerProfile => ({ handicap,
 
 function play(handicap: number, mode: Mode): Averages {
   const profile = profileFor(handicap, mode)
-  const grids = buildCourseGrids(course, profile)
+  const grids = new Map(WIND_POOL.map(w => [w, buildCourseGrids(course, profile, w)]))
   const rounds: BotRound[] = []
-  for (let i = 0; i < ROUNDS; i++) rounds.push(botRound(course, profile, BASE_SEED + i, grids))
+  for (let i = 0; i < ROUNDS; i++) {
+    const windSeed = WIND_POOL[i % WIND_POOL.length]
+    rounds.push(botRound(course, profile, BASE_SEED + i, grids.get(windSeed), windSeed))
+  }
   const avg = (f: (r: BotRound) => number) => rounds.reduce((s, r) => s + f(r), 0) / rounds.length
   const fwHit = rounds.reduce((s, r) => s + r.fairwaysHit, 0)
   const fwChances = rounds.reduce((s, r) => s + r.fairwayChances, 0)
@@ -47,9 +52,9 @@ const results = new Map<string, Averages>()
 const fmt = (a: Averages) =>
   `score ${a.score.toFixed(1)}  fairways ${a.fairways.toFixed(1)}%  GIR ${a.gir.toFixed(1)}%  penalties ${a.penalties.toFixed(2)}`
 
-describe('calibration: bot rounds match real handicap scoring', () => {
+describe('calibration: bot rounds in wind match real handicap scoring', () => {
   for (const band of BANDS) {
-    it(`${band.hcp} handicap, real mode, ${ROUNDS} rounds`, () => {
+    it(`${band.hcp} handicap, real mode, ${ROUNDS} rounds in wind`, () => {
       const t0 = Date.now()
       const a = play(band.hcp, 'real')
       results.set(`${band.hcp}-real`, a)
@@ -65,6 +70,7 @@ describe('calibration: bot rounds match real handicap scoring', () => {
     })
   }
 
+  // Both modes play the same round seeds and wind seeds (common random numbers).
   // Ruling: paired common-random-number comparison measured 0.95 on 20 rounds, ~1.6 +/- 0.3 over 80; the spec
   // fixes only the 0.75 multipliers, so require at least 0.75.
   it(`18 handicap, learning mode scores at least 0.75 strokes lower than real mode`, () => {
