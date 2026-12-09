@@ -40,7 +40,7 @@ export function setRendererFactory(f: (() => RendererLike) | null): void {
 }
 
 const PUTT_GAP = 0.4
-const END_HOLD = 0.8
+const END_HOLD = 0.5
 const TRAIL_STEP = 0.03
 const TRAIL_MAX = 400
 const SLOW_MS = 50

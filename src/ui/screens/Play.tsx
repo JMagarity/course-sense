@@ -305,7 +305,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
             round.profile.handicap, cosmeticSeed(round.seed, shotHole.number, round.holeStrokes + 1))
           : null
         pending.current = show
-        setCamera(c => (c && c.key === key ? { ...c, flight: flightPlan(from.pos, shot, out.result), putts } : c))
+        setCamera(c => (c && c.key === key ? { ...c, flight: flightPlan(from.pos, shot, out.result, wind), putts } : c))
       } else {
         show(true)
       }

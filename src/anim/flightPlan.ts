@@ -2,6 +2,7 @@ import { dist } from '../engine/geometry'
 import { shotSeed } from '../engine/rng'
 import type { ShotResult } from '../engine/shot'
 import type { Surface, ShotInput, Vec2 } from '../engine/types'
+import { CALM, windEffect, type Wind } from '../engine/wind'
 
 export type Point3 = { x: number; y: number; z: number }
 export type FlightPhase = 'hold' | 'flight' | 'bounce' | 'roll' | 'drop' | 'rest'
@@ -20,7 +21,10 @@ export function cosmeticSeed(roundSeed: number, holeNumber: number, stroke: numb
 }
 
 const HOLD = 0.4
-const MAX_DURATION = 6.5
+/** Longest a whole shot plays (hold, flight, bounces and roll), in seconds. */
+export const MAX_DURATION = 5.5
+/** The apex is at most this fraction of the actual carry, so a topped or short shot flies low. */
+export const APEX_PER_CARRY = 0.3
 const TREE_DROP = 0.35
 const SHORT_GAME = new Set(['chip', 'pitch', 'lob'])
 
@@ -54,8 +58,11 @@ const arc = (h: number, u: number) => 4 * h * u * (1 - u)
 
 type Seg = { phase: FlightPhase; d: number; pos: (u: number) => Point3 }
 
-export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult): FlightPlan {
-  const apex = apexFor(shot)
+/**
+ * Animation of a shot the engine has played. `wind` only bends the drawn arc: the ball starts out
+ * on the upwind side of the straight line and drifts back onto it, so it still lands where the engine put it.
+ */
+export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult, wind: Wind = CALM): FlightPlan {
   const rest = result.rest
   const treeHit = result.events.includes('trees')
   const label: FlightPlan['label'] = result.events.includes('water') ? 'Water'
@@ -64,20 +71,34 @@ export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult): Fli
 
   const target = treeHit && result.intendedCarry ? result.intendedCarry : result.carryPoint
   const carry = dist(from, target)
+  const apex = Math.min(apexFor(shot), APEX_PER_CARRY * carry)
   const flightD = SHORT_GAME.has(shot.swing) ? 0.6 + carry / 40 : 0.9 + carry / 75
   const p3 = (p: Vec2, z: number): Point3 => ({ x: p.x, y: p.y, z })
+
+  // Sideways bow: the wind's drift along the flight grows like u^2 from the start line, so against
+  // the straight line to the landing it is -drift * u(1 - u): 0 at both ends, upwind in between.
+  const lineX = carry > 1e-9 ? (target.x - from.x) / carry : 0
+  const lineY = carry > 1e-9 ? (target.y - from.y) / carry : 0
+  const drift = carry > 1e-9 && (wind.x !== 0 || wind.y !== 0)
+    ? windEffect(wind, Math.atan2(lineX, lineY), carry, shot.swing, shot.club).lateral
+    : 0
+  // Right of the line of travel is (lineY, -lineX).
+  const bowAt = (p: Vec2, u: number): Vec2 => {
+    const k = -drift * u * (1 - u)
+    return { x: p.x + lineY * k, y: p.y - lineX * k }
+  }
 
   const segs: Seg[] = [{ phase: 'hold', d: HOLD, pos: () => p3(from, 0) }]
 
   if (treeHit) {
     const frac = carry > 1e-9 ? Math.min(1, dist(from, result.carryPoint) / carry) : 1
-    const cut = lerp2(from, target, frac)
+    const cut = bowAt(lerp2(from, target, frac), frac)
     const zCut = arc(apex, frac)
-    segs.push({ phase: 'flight', d: flightD * frac, pos: u => p3(lerp2(from, target, frac * u), arc(apex, frac * u)) })
+    segs.push({ phase: 'flight', d: flightD * frac, pos: u => p3(bowAt(lerp2(from, target, frac * u), frac * u), arc(apex, frac * u)) })
     segs.push({ phase: 'drop', d: TREE_DROP + 0.12 * Math.sqrt(zCut), pos: u => p3(cut, zCut * (1 - u * u)) })
   } else {
     const land = result.carryPoint
-    segs.push({ phase: 'flight', d: flightD, pos: u => p3(lerp2(from, land, u), arc(apex, u)) })
+    segs.push({ phase: 'flight', d: flightD, pos: u => p3(bowAt(lerp2(from, land, u), u), arc(apex, u)) })
     const rollDist = dist(land, rest)
     const scale = label ? 0 : bounceScale(result.end.surface)
     let rollFrom = land

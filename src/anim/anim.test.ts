@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { flightPlan, cosmeticSeed, type FlightPlan } from './flightPlan'
+import { APEX_PER_CARRY, flightPlan, cosmeticSeed, MAX_DURATION, type FlightPlan } from './flightPlan'
 import { puttPlan } from './puttPlan'
+import { dist } from '../engine/geometry'
+import { windEffect, type Wind } from '../engine/wind'
 import { screenScale } from './scale'
 import { simulateShot, type SimContext, type ShotResult } from '../engine/shot'
 import { buildBag } from '../engine/player'
@@ -16,9 +18,9 @@ const ALL: ClubId[] = ['D', '3W', '5W', '4i', '5i', '6i', '7i', '8i', '9i', 'PW'
 const ctxFor = (hole: Hole, handicap = 10): SimContext => ({
   hole, pressure: 1, bag: buildBag({ handicap, carryOverrides: {}, inBag: ALL, mode: 'real' }),
 })
-const run = (hole: Hole, ball: BallState, shot: ShotInput, seed: number): { plan: FlightPlan; r: ShotResult } => {
-  const r = simulateShot(ctxFor(hole), ball, shot, makeRng(seed))
-  return { plan: flightPlan(ball.pos, shot, r), r }
+const run = (hole: Hole, ball: BallState, shot: ShotInput, seed: number, wind?: Wind): { plan: FlightPlan; r: ShotResult } => {
+  const r = simulateShot({ ...ctxFor(hole), wind }, ball, shot, makeRng(seed))
+  return { plan: flightPlan(ball.pos, shot, r, wind), r }
 }
 const peak = (plan: FlightPlan, from = 0) => {
   let m = 0
@@ -29,7 +31,7 @@ const peak = (plan: FlightPlan, from = 0) => {
 describe('flightPlan', () => {
   const clubs: [ClubId, Swing][] = [['D', 'full'], ['5i', 'full'], ['7i', '3/4'], ['9i', '1/2'], ['SW', 'full'], ['5i', 'punch'], ['SW', 'chip'], ['GW', 'pitch'], ['LW', 'lob']]
 
-  it('ends at rest with z 0, end equals result end, duration <= 6.5, for 200 shots', () => {
+  it('ends at rest with z 0, end equals result end, duration <= MAX_DURATION, for 200 shots', () => {
     let n = 0
     for (let i = 0; i < 200; i++) {
       const [club, swing] = clubs[i % clubs.length]
@@ -41,7 +43,7 @@ describe('flightPlan', () => {
       expect(Math.abs(p.y - r.rest.y)).toBeLessThan(1e-9)
       expect(p.z).toBe(0)
       expect(plan.end).toEqual(r.end.pos)
-      expect(plan.duration).toBeLessThanOrEqual(6.5)
+      expect(plan.duration).toBeLessThanOrEqual(MAX_DURATION + 1e-9)
       n++
     }
     expect(n).toBe(200)
@@ -95,6 +97,60 @@ describe('flightPlan', () => {
     expect(d).toBeGreaterThan(p)
     expect(p).toBeGreaterThan(c)
     expect(pu).toBeLessThan(10)
+  })
+
+  it('a full driver plays in at most 5.5 s', () => {
+    expect(MAX_DURATION).toBeLessThanOrEqual(5.5)
+    const { plan } = run(tightObTeeHole, TIGHT_OB_TEE_BALL, { club: 'D', swing: 'full', aim: tightObTeeHole.pin }, 4)
+    expect(plan.duration).toBeLessThanOrEqual(5.5 + 1e-9)
+  })
+
+  it('the apex is at most 0.3 x the actual carry (a short, mishit carry flies low)', () => {
+    // A driver that only carries 50 yd (as a topped shot would): its apex is 15 yd, not 30.
+    const from = { x: 0, y: 0 }, land = { x: 0, y: 50 }
+    const r: ShotResult = { end: { pos: land, surface: 'fairway' }, penalty: 0, carryPoint: land, rest: land, path: [from, land], events: [] }
+    const plan = flightPlan(from, { club: 'D', swing: 'full', aim: { x: 0, y: 250 } }, r)
+    expect(peak(plan)).toBeLessThanOrEqual(APEX_PER_CARRY * 50 + 1e-9)
+    expect(peak(plan)).toBeGreaterThan(10)
+    for (let s = 1; s <= 40; s++) {
+      const { plan: p, r: rr } = run(openFairwayHole, OPEN_FAIRWAY_BALL, { club: '7i', swing: 'full', aim: openFairwayHole.pin }, s)
+      expect(peak(p)).toBeLessThanOrEqual(APEX_PER_CARRY * dist(OPEN_FAIRWAY_BALL.pos, rr.carryPoint) + 1e-9)
+    }
+  })
+
+  it('a crosswind bows the flight upwind of the straight line, by drift / 4 mid-flight, and still lands exactly', () => {
+    const wind: Wind = { x: 12, y: 0 } // blows toward +x, right of a shot played toward +y
+    const shot: ShotInput = { club: '7i', swing: 'full', aim: openFairwayHole.pin }
+    const { plan, r } = run(openFairwayHole, OPEN_FAIRWAY_BALL, shot, 5, wind)
+    const from = OPEN_FAIRWAY_BALL.pos, land = r.carryPoint
+    const carry = dist(from, land)
+    const ux = (land.x - from.x) / carry, uy = (land.y - from.y) / carry
+    const drift = windEffect(wind, Math.atan2(ux, uy), carry, shot.swing, shot.club).lateral
+    expect(drift).toBeGreaterThan(3)
+    // Signed offset to the right of the straight from -> land line, at each moment of the flight.
+    const right = (p: { x: number; y: number }) => (p.x - from.x) * uy - (p.y - from.y) * ux
+    let tMid = 0, best = Infinity
+    for (let t = 0; t <= plan.duration; t += 0.005) {
+      const s = plan.at(t)
+      if (s.phase !== 'flight') continue
+      const along = ((s.pos.x - from.x) * ux + (s.pos.y - from.y) * uy) / carry
+      if (Math.abs(along - 0.5) < best) { best = Math.abs(along - 0.5); tMid = t }
+    }
+    expect(right(plan.at(tMid).pos)).toBeCloseTo(-drift / 4, 0)
+    // Landing and rest are exact.
+    let tLand = 0
+    while (plan.at(tLand).phase === 'hold' || plan.at(tLand).phase === 'flight') tLand += 0.001
+    expect(dist(plan.at(tLand).pos, land)).toBeLessThan(0.5)
+    expect(plan.at(plan.duration).pos.x).toBeCloseTo(r.rest.x, 9)
+    expect(plan.at(plan.duration).pos.y).toBeCloseTo(r.rest.y, 9)
+    // Calm: no bow.
+    const calm = run(openFairwayHole, OPEN_FAIRWAY_BALL, shot, 5)
+    const cl = calm.r.carryPoint, cc = dist(from, cl)
+    for (let t = 0; t <= calm.plan.duration; t += 0.05) {
+      const s = calm.plan.at(t)
+      if (s.phase !== 'flight') continue
+      expect(Math.abs((s.pos.x - from.x) * (cl.y - from.y) / cc - (s.pos.y - from.y) * (cl.x - from.x) / cc)).toBeLessThan(1e-6)
+    }
   })
 
   it('cosmeticSeed is deterministic and differs from the plain shot seed', () => {
@@ -163,6 +219,23 @@ describe('puttPlan leave bounds across handicaps', () => {
   })
 })
 
+describe('puttPlan first leave scales with the putt', () => {
+  const ft = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y) * 3
+  it('a 10 ft first putt leaves 2-6 ft; a 2 ft first putt leaves 0.5-1.2 ft', () => {
+    const pin = { x: 0, y: 10 }
+    for (let s = 1; s <= 100; s++) {
+      for (const h of [0, 18, 36]) {
+        const ten = puttPlan({ x: 0, y: 10 - 10 / 3 }, pin, 2, h, s)
+        expect(ft(ten.putts[0].to, pin)).toBeGreaterThanOrEqual(2 - 1e-9)
+        expect(ft(ten.putts[0].to, pin)).toBeLessThanOrEqual(6 + 1e-9)
+        const two = puttPlan({ x: 0, y: 10 - 2 / 3 }, pin, 2, h, s)
+        expect(ft(two.putts[0].to, pin)).toBeGreaterThan(0.5)
+        expect(ft(two.putts[0].to, pin)).toBeLessThanOrEqual(1.2 + 1e-9)
+      }
+    }
+  })
+})
+
 describe('flightPlan continuity', () => {
   const sweep = (plan: FlightPlan) => {
     let prev = plan.at(0).pos
@@ -178,15 +251,18 @@ describe('flightPlan continuity', () => {
       prev = cur.pos
     }
   }
-  it('clean shots have no jumps', () => {
+  it('clean shots have no jumps, calm or in a crosswind', () => {
     for (const [club, swing] of [['D', 'full'], ['SW', 'pitch'], ['7i', 'full']] as [ClubId, Swing][]) {
-      for (let s = 1; s <= 5; s++) sweep(run(openFairwayHole, OPEN_FAIRWAY_BALL, { club, swing, aim: openFairwayHole.pin }, s).plan)
+      for (let s = 1; s <= 5; s++) {
+        sweep(run(openFairwayHole, OPEN_FAIRWAY_BALL, { club, swing, aim: openFairwayHole.pin }, s).plan)
+        sweep(run(openFairwayHole, OPEN_FAIRWAY_BALL, { club, swing, aim: openFairwayHole.pin }, s, { x: -15, y: 5 }).plan)
+      }
     }
   })
   it('tree hits have no jumps and a vertical drop', () => {
     let found = 0
     for (let s = 1; s < 200; s++) {
-      const { plan, r } = run(deepRoughTreesHole, DEEP_ROUGH_TREES_BALL, { club: '7i', swing: 'full', aim: deepRoughTreesHole.pin }, s)
+      const { plan, r } = run(deepRoughTreesHole, DEEP_ROUGH_TREES_BALL, { club: '7i', swing: 'full', aim: deepRoughTreesHole.pin }, s, { x: 10, y: 0 })
       if (!r.events.includes('trees')) continue
       found++
       sweep(plan)

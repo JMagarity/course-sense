@@ -9,6 +9,20 @@ export type PuttPlan = { duration: number; putts: PuttSegment[]; at(t: number): 
 const FT_PER_YD = 3
 const GAP = 0.25
 const easeOut = (u: number) => 1 - (1 - u) ** 2
+/** A missed first putt leaves at most this fraction of its own length (a 2-footer never leaves 8 ft). */
+export const FIRST_LEAVE_FRAC = 0.6
+/** The shortest leave of a missed putt, in feet: it must still read as a miss. */
+const MIN_LEAVE_FT = 0.6
+
+/** Range of the first putt's leave in feet: 2 to 5-8 ft, capped by the putt's length; short putts may leave under 2 ft. */
+export function firstLeaveRange(puttFt: number, handicap: number): [number, number] {
+  const base = Math.min(8, 5 + Math.max(0, handicap) * 0.15)
+  const cap = FIRST_LEAVE_FRAC * puttFt
+  if (cap >= 2) return [2, Math.min(base, cap)]
+  // A very short first putt: leave under 2 ft, but a visible miss (over half a foot).
+  const hi = Math.max(MIN_LEAVE_FT + 0.2, cap)
+  return [Math.max(MIN_LEAVE_FT, hi / 2), hi]
+}
 
 /** Animation for a hole-out on the green: `putts - 1` misses that leave short or long, then the last one drops. */
 export function puttPlan(ballPos: Vec2, pin: Vec2, putts: 1 | 2 | 3 | 4, handicap: number, seed: number): PuttPlan {
@@ -20,8 +34,7 @@ export function puttPlan(ballPos: Vec2, pin: Vec2, putts: 1 | 2 | 3 | 4, handica
     const holed = i === putts - 1
     let to = pin
     if (!holed) {
-      const hi = i === 0 ? Math.min(8, 5 + Math.max(0, handicap) * 0.15) : 4
-      const lo = i === 0 ? 2 : 1
+      const [lo, hi] = i === 0 ? firstLeaveRange(dist(cur, pin) * FT_PER_YD, handicap) : [1, 4]
       const leaveFt = lo + rng.next() * (hi - lo)
       const sAlong = rng.next() < 0.5 ? -1 : 1 // short / long
       const sLat = rng.next() < 0.5 ? -1 : 1 // left / right
