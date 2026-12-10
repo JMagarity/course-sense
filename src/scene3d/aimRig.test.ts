@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { AIM_BACK, AIM_HEIGHT, aimCamera, groundPoint } from './aimRig'
+import { AIM_BACK, AIM_HEIGHT, LOOK_FRACTION, aimCamera, groundPoint } from './aimRig'
 import { FOV } from './style'
 import type { Vec2 } from '../engine/types'
 
@@ -22,20 +22,33 @@ function offLine(q: Vec2, a: Vec2, b: Vec2) {
 }
 
 describe('aimCamera', () => {
-  it('sits AIM_BACK behind the ball, away from the pin, AIM_HEIGHT up, looking at the pin on the ground', () => {
+  it('sits AIM_BACK behind the ball, away from the pin, AIM_HEIGHT up, looking LOOK_FRACTION of the way to the pin', () => {
     const { pos, look } = aimCamera(ball, pin)
     const hole = { x: pos.x, y: -pos.z }
     expect(Math.hypot(hole.x - ball.x, hole.y - ball.y)).toBeCloseTo(AIM_BACK, 9)
     expect(Math.hypot(hole.x - pin.x, hole.y - pin.y)).toBeGreaterThan(Math.hypot(ball.x - pin.x, ball.y - pin.y))
     expect(offLine(hole, ball, pin).side).toBeLessThan(1e-9)
     expect(pos.y).toBe(AIM_HEIGHT)
-    expect(look).toEqual({ x: pin.x, y: 0, z: -pin.y })
+    expect(look.x).toBeCloseTo(ball.x + (pin.x - ball.x) * LOOK_FRACTION, 9)
+    expect(look.y).toBe(0)
+    expect(-look.z).toBeCloseTo(ball.y + (pin.y - ball.y) * LOOK_FRACTION, 9)
   })
 
   it('has no NaN when the ball is on the pin', () => {
     const { pos, look } = aimCamera(pin, pin)
     for (const v of [pos.x, pos.y, pos.z, look.x, look.y, look.z]) expect(Number.isFinite(v)).toBe(true)
     expect(Math.hypot(look.x - pin.x, -look.z - pin.y)).toBeGreaterThan(1)
+  })
+
+  it('keeps the ball and the pin in view for a ball 20 to 40 yd from the pin', () => {
+    for (const yd of [20, 30, 40]) {
+      const b = { x: pin.x, y: pin.y - yd }
+      const c = cam(b, pin, 0.6)
+      for (const p of [b, pin]) {
+        const v = new THREE.Vector3(p.x, 0, -p.y).project(c)
+        expect(Math.abs(v.y)).toBeLessThan(0.98)
+      }
+    }
   })
 })
 

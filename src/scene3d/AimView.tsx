@@ -5,7 +5,7 @@ import type { Hole, Vec2 } from '../engine/types'
 import { aimCamera, groundPoint } from './aimRig'
 import { buildScene } from './buildScene'
 import { makeRenderer, type RendererLike } from './renderer'
-import { BALL_MIN_PX, BALL_R, COLORS, FOV } from './style'
+import { BALL_MIN_PX, BALL_R, COLORS, FLAG_H, FLAG_MIN_PX, FOV } from './style'
 import { canUseWebGL } from './support'
 
 export type AimViewProps = {
@@ -84,21 +84,27 @@ export default function AimView({ hole, ball, aim, carry, onAim, onUnsupported }
     ballMesh.position.set(bx, 0.1 + BALL_R * k, -by)
     ballMesh.castShadow = true
 
-    const markMat = own(new THREE.MeshBasicMaterial({ color: '#ffffff', depthWrite: false, side: THREE.DoubleSide }))
-    const aimMark = flat(new THREE.Mesh(own(new THREE.RingGeometry(0.5, 0.8, 40)), markMat))
+    // Marks draw over every surface: the green's polygon offset would otherwise hide them at this low angle.
+    const markMat = own(new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false, depthWrite: false, side: THREE.DoubleSide }))
+    const aimMark = flat(new THREE.Mesh(own(new THREE.RingGeometry(0.9, 1.4, 48)), markMat))
     const lineGeom = own(new THREE.BufferGeometry())
     lineGeom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3))
-    const line = new THREE.Line(lineGeom, own(new THREE.LineDashedMaterial({ color: '#ffffff', dashSize: 0.7, gapSize: 0.5, depthWrite: false })))
+    const line = new THREE.Line(lineGeom, own(new THREE.LineDashedMaterial({ color: '#ffffff', dashSize: 0.7, gapSize: 0.5, depthTest: false, depthWrite: false })))
     line.frustumCulled = false
-    const ringMat = own(new THREE.MeshBasicMaterial({ color: COLORS.trail, transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide }))
+    aimMark.renderOrder = line.renderOrder = 10
+    const ringMat = own(new THREE.MeshBasicMaterial({ color: COLORS.trail, transparent: true, opacity: 0.7, depthTest: false, depthWrite: false, side: THREE.DoubleSide }))
     let carryRing: THREE.Mesh | null = null
     scene.add(ballMesh, aimMark, line)
 
+    const pinGroup = scene.getObjectByName('pin')
+    const pinV = new THREE.Vector3(hole.pin.x, 0, -hole.pin.y)
     const resize = () => {
       const w = host.clientWidth || 360, h = host.clientHeight || 560
       renderer.setSize(w, h, false)
       camera.aspect = w / h
       camera.updateProjectionMatrix()
+      // The flag never shrinks below a readable size, as in the shot camera.
+      pinGroup?.scale.setScalar(screenScale(FLAG_H, camera.position.distanceTo(pinV), FOV, h, FLAG_MIN_PX))
     }
     const draw = (a: Vec2 | null, c: number | undefined) => {
       aimMark.visible = line.visible = a !== null
@@ -114,6 +120,7 @@ export default function AimView({ hole, ball, aim, carry, onAim, onUnsupported }
       if (c !== undefined && c > 0) {
         carryRing = flat(new THREE.Mesh(new THREE.RingGeometry(Math.max(0, c - 0.15), c + 0.15, 128), ringMat))
         carryRing.position.set(bx, MARK_Y, -by)
+        carryRing.renderOrder = 9
         scene.add(carryRing)
       }
       renderer.render(scene, camera)

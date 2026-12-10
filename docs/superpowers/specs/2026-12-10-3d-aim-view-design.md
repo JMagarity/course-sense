@@ -11,8 +11,10 @@ flat, so no slopes; real-course data with elevation is the long-term goal and wo
 - **Switching (builder's call, see below):** after a shot the overhead map with the strokes-gained
   map shows as today; the 3D view takes over once the player picks a club. A button switches between
   them for this shot: "Map" in 3D, "3D view" on the map. The choice resets every stroke.
-- **Camera:** low behind the ball looking at the pin: 5 yd back along the pin line, 1.7 yd up,
-  looking at the pin on the ground. Static; renders on demand.
+- **Camera:** behind the ball: 8 yd back along the pin line, 6 yd up, looking at the ground halfway
+  to the pin (changed from 5 yd back, 1.7 yd up at the pin after screen checks: lower, the green read
+  as a sliver and a tap near the pin moved the aim ~1 yd per pixel). Aim marks draw over every surface.
+  The flag is scaled up to stay readable, as in the shot camera. Static; renders on demand.
 - **Aiming:** tap the ground to set the aim (same `aim` as the map). Taps above the horizon do
   nothing. Drawn on the ground: aim mark, a dashed line from the ball, the carry ring of the picked
   club and swing (same radius as the map's ring). Wind chip stays as on the map. "To mark" etc. update
