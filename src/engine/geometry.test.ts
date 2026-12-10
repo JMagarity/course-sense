@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { surfaceAt, pointInPolygon, firstCrossing, lineBlocked, dist, bearing, project } from './geometry'
+import { surfaceAt, pointInPolygon, firstCrossing, lineBlocked, dist, bearing, project, distToSurface } from './geometry'
 import type { Hole, Area, Surface } from './types'
 
 const sq = (x0: number, y0: number, x1: number, y1: number) => [
@@ -61,5 +61,16 @@ describe('dist / bearing / project', () => {
     expect(p.x).toBeCloseTo(0, 6)
     expect(p.y).toBeCloseTo(50, 6)
     expect(dist({ x: 0, y: 0 }, { x: 3, y: 4 })).toBe(5)
+  })
+})
+
+describe('distToSurface', () => {
+  const h = mkHole([area('fairway', sq(-20, 0, 20, 250)), area('green', sq(-10, 290, 10, 310))])
+  it('is 0 inside, the distance to the nearest edge outside, and Infinity with no such surface', () => {
+    expect(distToSurface(h, { x: 0, y: 300 }, 'green')).toBe(0)
+    expect(distToSurface(h, { x: 0, y: 280 }, 'green')).toBeCloseTo(10, 9)
+    expect(distToSurface(h, { x: 13, y: 314 }, 'green')).toBeCloseTo(5, 9)
+    expect(distToSurface(h, { x: 0, y: 290 }, 'green')).toBe(0)
+    expect(distToSurface(h, { x: 0, y: 0 }, 'water')).toBe(Infinity)
   })
 })

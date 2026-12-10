@@ -223,3 +223,27 @@ export function lineBlocked(hole: Hole, from: Vec2, to: Vec2): boolean {
   const c = crossing(hole, from, to, 'trees', 5)
   return c !== null && c.depth > 5
 }
+
+/** Shortest distance from p to the segment ab. */
+function distToSegment(p: Vec2, a: Vec2, b: Vec2): number {
+  const dx = b.x - a.x, dy = b.y - a.y
+  const len2 = dx * dx + dy * dy
+  const u = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0
+  return Math.hypot(p.x - (a.x + u * dx), p.y - (a.y + u * dy))
+}
+
+/**
+ * Distance from p to the nearest area of `surface`: 0 inside one (or on its edge), else the shortest
+ * distance to an edge; Infinity when the hole has none. Areas only: what covers them is ignored.
+ */
+export function distToSurface(hole: Hole, p: Vec2, surface: Surface): number {
+  let best = Infinity
+  for (const a of hole.areas) {
+    if (a.surface !== surface) continue
+    if (pointInPolygon(p, a.points)) return 0
+    for (let i = 0, j = a.points.length - 1; i < a.points.length; j = i++) {
+      best = Math.min(best, distToSegment(p, a.points[j], a.points[i]))
+    }
+  }
+  return best
+}
