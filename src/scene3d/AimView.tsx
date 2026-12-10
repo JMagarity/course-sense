@@ -1,0 +1,168 @@
+import { useEffect, useMemo, useRef } from 'react'
+import * as THREE from 'three'
+import { screenScale } from '../anim/scale'
+import type { Hole, Vec2 } from '../engine/types'
+import { aimCamera, groundPoint } from './aimRig'
+import { buildScene } from './buildScene'
+import { makeRenderer, type RendererLike } from './renderer'
+import { BALL_MIN_PX, BALL_R, COLORS, FOV } from './style'
+import { canUseWebGL } from './support'
+
+export type AimViewProps = {
+  hole: Hole
+  ball: Vec2
+  aim: Vec2 | null
+  /** Carry of the picked club and swing, drawn as a ring around the ball (yd). */
+  carry?: number
+  onAim: (p: Vec2) => void
+  /** No WebGL, or the renderer could not be made. At most once per mount. */
+  onUnsupported: () => void
+}
+
+/** Height of the aim marks above the ground, over every surface layer. */
+const MARK_Y = 0.12
+
+type Live = {
+  camera: THREE.PerspectiveCamera
+  draw(aim: Vec2 | null, carry: number | undefined): void
+}
+
+/** A still 3D view from behind the ball near the green: tap the ground to aim. Draws only when something changes. */
+export default function AimView({ hole, ball, aim, carry, onAim, onUnsupported }: AimViewProps) {
+  const supported = useMemo(() => canUseWebGL(), [])
+  const hostRef = useRef<HTMLDivElement>(null)
+  const liveRef = useRef<Live | null>(null)
+  const unsupportedRef = useRef(onUnsupported)
+  unsupportedRef.current = onUnsupported
+  const told = useRef(false)
+  const tellUnsupported = () => {
+    if (told.current) return
+    told.current = true
+    unsupportedRef.current()
+  }
+  const latest = useRef({ aim, carry })
+  latest.current = { aim, carry }
+
+  useEffect(() => {
+    if (!supported) tellUnsupported()
+  }, [supported])
+
+  const bx = ball.x, by = ball.y
+  useEffect(() => {
+    const host = hostRef.current
+    if (!supported || !host) return
+    let renderer: RendererLike
+    try {
+      renderer = makeRenderer()
+    } catch {
+      tellUnsupported()
+      return
+    }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
+    renderer.shadowMap.enabled = true
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    renderer.domElement.style.cssText = 'display:block;width:100%;height:100%'
+    host.appendChild(renderer.domElement)
+
+    const { scene, dispose: disposeScene } = buildScene(hole)
+    const owned: { dispose(): void }[] = []
+    const own = <T extends { dispose(): void }>(o: T): T => (owned.push(o), o)
+    const flat = (m: THREE.Mesh) => { m.rotation.x = -Math.PI / 2; return m }
+
+    const from = { x: bx, y: by }
+    const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 900)
+    const { pos, look } = aimCamera(from, hole.pin)
+    camera.position.set(pos.x, pos.y, pos.z)
+    camera.lookAt(look.x, look.y, look.z)
+
+    const ballMesh = new THREE.Mesh(
+      own(new THREE.SphereGeometry(BALL_R, 20, 14)),
+      own(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.35, emissive: '#ffffff', emissiveIntensity: 0.25 })),
+    )
+    const k = screenScale(BALL_R, Math.hypot(pos.x - bx, pos.y, pos.z + by), FOV, 600, BALL_MIN_PX)
+    ballMesh.scale.setScalar(k)
+    ballMesh.position.set(bx, 0.1 + BALL_R * k, -by)
+    ballMesh.castShadow = true
+
+    const markMat = own(new THREE.MeshBasicMaterial({ color: '#ffffff', depthWrite: false, side: THREE.DoubleSide }))
+    const aimMark = flat(new THREE.Mesh(own(new THREE.RingGeometry(0.5, 0.8, 40)), markMat))
+    const lineGeom = own(new THREE.BufferGeometry())
+    lineGeom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3))
+    const line = new THREE.Line(lineGeom, own(new THREE.LineDashedMaterial({ color: '#ffffff', dashSize: 0.7, gapSize: 0.5, depthWrite: false })))
+    line.frustumCulled = false
+    const ringMat = own(new THREE.MeshBasicMaterial({ color: COLORS.trail, transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide }))
+    let carryRing: THREE.Mesh | null = null
+    scene.add(ballMesh, aimMark, line)
+
+    const resize = () => {
+      const w = host.clientWidth || 360, h = host.clientHeight || 560
+      renderer.setSize(w, h, false)
+      camera.aspect = w / h
+      camera.updateProjectionMatrix()
+    }
+    const draw = (a: Vec2 | null, c: number | undefined) => {
+      aimMark.visible = line.visible = a !== null
+      if (a) {
+        aimMark.position.set(a.x, MARK_Y, -a.y)
+        const p = lineGeom.attributes.position as THREE.BufferAttribute
+        p.setXYZ(0, bx, MARK_Y, -by)
+        p.setXYZ(1, a.x, MARK_Y, -a.y)
+        p.needsUpdate = true
+        line.computeLineDistances()
+      }
+      if (carryRing) { scene.remove(carryRing); carryRing.geometry.dispose(); carryRing = null }
+      if (c !== undefined && c > 0) {
+        carryRing = flat(new THREE.Mesh(new THREE.RingGeometry(Math.max(0, c - 0.15), c + 0.15, 128), ringMat))
+        carryRing.position.set(bx, MARK_Y, -by)
+        scene.add(carryRing)
+      }
+      renderer.render(scene, camera)
+    }
+    const redraw = () => { resize(); draw(latest.current.aim, latest.current.carry) }
+    redraw()
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(redraw) : null
+    ro?.observe(host)
+    window.addEventListener('resize', redraw)
+    liveRef.current = { camera, draw }
+
+    return () => {
+      liveRef.current = null
+      ro?.disconnect()
+      window.removeEventListener('resize', redraw)
+      carryRing?.geometry.dispose()
+      disposeScene()
+      for (const o of owned) o.dispose()
+      renderer.forceContextLoss?.()
+      renderer.dispose()
+      renderer.domElement.remove()
+    }
+  }, [supported, hole, bx, by])
+
+  useEffect(() => {
+    liveRef.current?.draw(aim, carry)
+  }, [aim, carry])
+
+  if (!supported) return null
+
+  const onClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const live = liveRef.current
+    if (!live) return
+    const r = e.currentTarget.getBoundingClientRect()
+    if (r.width <= 0 || r.height <= 0) return
+    // The size at tap time, so a rotation or resize never shifts where a tap lands.
+    live.camera.aspect = r.width / r.height
+    live.camera.updateProjectionMatrix()
+    const x = ((e.clientX - r.left) / r.width) * 2 - 1
+    const y = -(((e.clientY - r.top) / r.height) * 2 - 1)
+    const p = groundPoint(x, y, live.camera)
+    if (p) onAim(p)
+  }
+
+  return (
+    <div data-testid="aim-view" className="aim-view" role="button" tabIndex={-1} aria-label="3D view. Tap to aim."
+      onClick={onClick}
+      style={{ position: 'relative', width: '100%', height: '100%', minHeight: 320, overflow: 'hidden', cursor: 'crosshair', background: COLORS.skyBottom }}>
+      <div ref={hostRef} style={{ position: 'absolute', inset: 0 }} />
+    </div>
+  )
+}

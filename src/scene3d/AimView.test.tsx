@@ -1,0 +1,91 @@
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { openFairwayHole as hole } from '../course/fixtures'
+import type { Vec2 } from '../engine/types'
+
+const support = vi.hoisted(() => ({ canUseWebGL: vi.fn(() => true) }))
+vi.mock('./support', () => support)
+
+import AimView from './AimView'
+import { setRendererFactory } from './renderer'
+
+function fakeRenderer() {
+  return {
+    domElement: document.createElement('canvas'),
+    shadowMap: { enabled: false, type: 0 },
+    setPixelRatio: vi.fn(),
+    setSize: vi.fn(),
+    render: vi.fn(),
+    forceContextLoss: vi.fn(),
+    dispose: vi.fn(),
+  }
+}
+
+const ball: Vec2 = { x: hole.pin.x + 6, y: hole.pin.y - 25 }
+/** Distance of q from the ball-pin line, and how far along it from the ball. */
+function offLine(q: Vec2) {
+  const d = Math.hypot(hole.pin.x - ball.x, hole.pin.y - ball.y)
+  const ux = (hole.pin.x - ball.x) / d, uy = (hole.pin.y - ball.y) / d
+  return { side: Math.abs((q.x - ball.x) * uy - (q.y - ball.y) * ux), along: (q.x - ball.x) * ux + (q.y - ball.y) * uy }
+}
+const rect = (w: number, h: number) => ({ left: 0, top: 0, width: w, height: h, right: w, bottom: h, x: 0, y: 0, toJSON() {} }) as DOMRect
+
+let r: ReturnType<typeof fakeRenderer>
+beforeEach(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  support.canUseWebGL.mockReturnValue(true)
+  r = fakeRenderer()
+  setRendererFactory(() => r)
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  cleanup()
+  setRendererFactory(null)
+})
+
+describe('AimView', () => {
+  it('calls onUnsupported once and draws nothing without WebGL', () => {
+    support.canUseWebGL.mockReturnValue(false)
+    const onUnsupported = vi.fn()
+    const { container } = render(<AimView hole={hole} ball={ball} aim={null} onAim={vi.fn()} onUnsupported={onUnsupported} />)
+    expect(onUnsupported).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('canvas')).toBeNull()
+  })
+
+  it('a tap at the centre aims on the ball-pin line beyond the ball; a tap in the sky does nothing', () => {
+    const onAim = vi.fn()
+    const { getByTestId } = render(<AimView hole={hole} ball={ball} aim={null} onAim={onAim} onUnsupported={vi.fn()} />)
+    const el = getByTestId('aim-view')
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(rect(400, 400))
+    fireEvent.click(el, { clientX: 200, clientY: 200 })
+    expect(onAim).toHaveBeenCalledTimes(1)
+    const o = offLine(onAim.mock.calls[0][0])
+    expect(o.side).toBeLessThan(0.5)
+    expect(o.along).toBeGreaterThan(0)
+    fireEvent.click(el, { clientX: 200, clientY: 2 })
+    expect(onAim).toHaveBeenCalledTimes(1)
+  })
+
+  it('maps taps with the size at tap time (after a resize)', () => {
+    const onAim = vi.fn()
+    const { getByTestId } = render(<AimView hole={hole} ball={ball} aim={null} onAim={onAim} onUnsupported={vi.fn()} />)
+    const el = getByTestId('aim-view')
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(rect(800, 400))
+    fireEvent.click(el, { clientX: 400, clientY: 200 })
+    expect(offLine(onAim.mock.calls[0][0]).side).toBeLessThan(0.5)
+  })
+
+  it('draws again when the aim or carry changes, and disposes the renderer on unmount', () => {
+    const props = { hole, ball, onAim: vi.fn(), onUnsupported: vi.fn() }
+    const { rerender, unmount } = render(<AimView {...props} aim={null} />)
+    const n0 = r.render.mock.calls.length
+    expect(n0).toBeGreaterThan(0)
+    act(() => { rerender(<AimView {...props} aim={{ x: hole.pin.x, y: hole.pin.y - 3 }} />) })
+    const n1 = r.render.mock.calls.length
+    expect(n1).toBeGreaterThan(n0)
+    act(() => { rerender(<AimView {...props} aim={{ x: hole.pin.x, y: hole.pin.y - 3 }} carry={18} />) })
+    expect(r.render.mock.calls.length).toBeGreaterThan(n1)
+    unmount()
+    expect(r.dispose).toHaveBeenCalledTimes(1)
+  })
+})
