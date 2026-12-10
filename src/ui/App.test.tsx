@@ -39,7 +39,7 @@ describe('App rounds', () => {
 
   it('New round saves a round in the settings mode and opens play', () => {
     saveProfile(profile)
-    saveSettings({ holdFeedback: false, mode: 'learning', wind: true, shotCamera: true })
+    saveSettings({ holdFeedback: false, mode: 'learning', wind: true, shotCamera: true, sgMapBefore: false })
     render(<App client={client} />)
     fireEvent.click(screen.getByRole('button', { name: /new round/i }))
     const r = loadActiveRound()!

@@ -65,8 +65,23 @@ describe('Settings', () => {
     expect(typeof s.shotCamera).toBe('boolean')
     expect(s.holdFeedback).toBe(true)
   })
+  it('saves the strokes-gained map setting, off by default', () => {
+    render(<Settings onExit={() => {}} onEditBag={() => {}} />)
+    const box = () => screen.getByRole('checkbox', { name: /strokes-gained map before each shot/i }) as HTMLInputElement
+    expect(box().checked).toBe(false)
+    expect(loadSettings().sgMapBefore).toBe(false)
+    fireEvent.click(box())
+    expect(loadSettings().sgMapBefore).toBe(true)
+    cleanup()
+    render(<Settings onExit={() => {}} onEditBag={() => {}} />)
+    expect(box().checked).toBe(true)
+  })
+  it('loadSettings turns the map off for settings saved before it existed', () => {
+    localStorage.setItem('cs.settings.v1', JSON.stringify({ holdFeedback: true, mode: 'real', wind: false, shotCamera: false }))
+    expect(loadSettings()).toEqual({ holdFeedback: true, mode: 'real', wind: false, shotCamera: false, sgMapBefore: false })
+  })
   it('Edit bag routes to setup', () => {
-    saveSettings({ holdFeedback: false, mode: 'real', wind: true, shotCamera: true })
+    saveSettings({ holdFeedback: false, mode: 'real', wind: true, shotCamera: true, sgMapBefore: false })
     const onEditBag = vi.fn()
     render(<Settings onExit={() => {}} onEditBag={onEditBag} />)
     fireEvent.click(screen.getByRole('button', { name: /edit bag/i }))

@@ -46,6 +46,14 @@ export function Settings({ onExit, onEditBag }: Props) {
           <span className="muted block">Follow each shot in 3D. Turn off for a faster round.</span>
         </span>
       </label>
+      <label className="setting">
+        <input type="checkbox" checked={settings.sgMapBefore}
+          onChange={e => update({ sgMapBefore: e.target.checked })} />
+        <span>
+          <span className="setting-name">Show the strokes-gained map before each shot</span>
+          <span className="muted block">See where the hole rewards and punishes you while you aim. Turn off once you're reading holes on your own.</span>
+        </span>
+      </label>
       <hr />
       <div><button onClick={onEditBag}>Edit bag</button></div>
       <div><button className="primary" onClick={onExit}>Done</button></div>

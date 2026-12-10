@@ -2,7 +2,7 @@ import type { PlayerProfile } from './engine/player'
 import type { RoundState, RoundSummary, ShotRecord } from './engine/round'
 import type { Mode } from './engine/types'
 
-export type Settings = { holdFeedback: boolean; mode: Mode; wind: boolean; shotCamera: boolean }
+export type Settings = { holdFeedback: boolean; mode: Mode; wind: boolean; shotCamera: boolean; sgMapBefore: boolean }
 /** A stored round: the summary without its `worst` list (the shots live once, in worstSnapshots). */
 export type RoundSummaryRecord = Omit<RoundSummary, 'worst'> & {
   id: string
@@ -27,7 +27,7 @@ const prefersReducedMotion = (): boolean => {
 
 /** Defaults for any setting a saved object lacks. The shot camera starts off for people who prefer reduced motion. */
 export function defaultSettings(): Settings {
-  return { holdFeedback: false, mode: 'real', wind: true, shotCamera: !prefersReducedMotion() }
+  return { holdFeedback: false, mode: 'real', wind: true, shotCamera: !prefersReducedMotion(), sgMapBefore: false }
 }
 
 /** Parsed JSON for a key, or undefined when missing, unreadable or corrupt. */
@@ -66,6 +66,7 @@ export function loadSettings(): Settings {
     mode: v.mode === 'real' || v.mode === 'learning' ? v.mode : d.mode,
     wind: typeof v.wind === 'boolean' ? v.wind : d.wind,
     shotCamera: typeof v.shotCamera === 'boolean' ? v.shotCamera : d.shotCamera,
+    sgMapBefore: typeof v.sgMapBefore === 'boolean' ? v.sgMapBefore : d.sgMapBefore,
   }
 }
 export function saveSettings(s: Settings): void { write(KEYS.settings, s) }

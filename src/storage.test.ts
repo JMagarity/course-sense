@@ -26,9 +26,9 @@ describe('storage', () => {
   })
 
   it('settings default and round-trip', () => {
-    expect(loadSettings()).toEqual({ holdFeedback: false, mode: 'real', wind: true, shotCamera: true })
-    saveSettings({ holdFeedback: true, mode: 'learning', wind: false, shotCamera: false })
-    expect(loadSettings()).toEqual({ holdFeedback: true, mode: 'learning', wind: false, shotCamera: false })
+    expect(loadSettings()).toEqual({ holdFeedback: false, mode: 'real', wind: true, shotCamera: true, sgMapBefore: false })
+    saveSettings({ holdFeedback: true, mode: 'learning', wind: false, shotCamera: false, sgMapBefore: false })
+    expect(loadSettings()).toEqual({ holdFeedback: true, mode: 'learning', wind: false, shotCamera: false, sgMapBefore: false })
   })
 
   it('loads an old history record that stored its worst shots twice, keeping one copy', () => {
@@ -51,7 +51,7 @@ describe('storage', () => {
   it('treats corrupt JSON as missing', () => {
     for (const k of ['cs.profile.v1', 'cs.settings.v1', 'cs.activeRound.v1', 'cs.history.v1']) localStorage.setItem(k, '{nope')
     expect(loadProfile()).toBeNull()
-    expect(loadSettings()).toEqual({ holdFeedback: false, mode: 'real', wind: true, shotCamera: true })
+    expect(loadSettings()).toEqual({ holdFeedback: false, mode: 'real', wind: true, shotCamera: true, sgMapBefore: false })
     expect(loadActiveRound()).toBeNull()
     expect(loadHistory()).toEqual([])
     appendHistory(record('x'))
@@ -62,7 +62,7 @@ describe('storage', () => {
     localStorage.setItem('cs.history.v1', '{"a":1}')
     localStorage.setItem('cs.settings.v1', '{"mode":"bogus","holdFeedback":3}')
     expect(loadHistory()).toEqual([])
-    expect(loadSettings()).toEqual({ holdFeedback: false, mode: 'real', wind: true, shotCamera: true })
+    expect(loadSettings()).toEqual({ holdFeedback: false, mode: 'real', wind: true, shotCamera: true, sgMapBefore: false })
   })
 
   it('resumes a mid-hole round exactly (Review Focus 4)', () => {
