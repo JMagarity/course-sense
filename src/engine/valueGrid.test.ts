@@ -5,6 +5,7 @@ import { buildBag } from './player'
 import { simulateShot } from './shot'
 import { makeRng } from './rng'
 import { expectedPutts } from './putting'
+import { seedE } from './data/baseline'
 import { dist, surfaceAt } from './geometry'
 import type { SimContext } from './shot'
 import type { BallState, ClubId, Hole, ShotInput, Swing, Vec2 } from './types'
@@ -201,4 +202,31 @@ describe('performance', () => {
       expect(ms).toBeLessThan(4000)
     })
   }
+})
+
+describe('valueAt: neighbours on another lie', () => {
+  const ALL_CLUBS: ClubId[] = ['D', '3W', '5W', '4i', '5i', '6i', '7i', '8i', '9i', 'PW', 'GW', 'SW', 'LW', 'P']
+  const course = loadCourse()
+  const hole = course.holes[0]
+  const ctx: SimContext = { hole, bag: buildBag({ handicap: 12, carryOverrides: {}, inBag: ALL_CLUBS, mode: 'real' }), pressure: 1 }
+  // A 2x2 grid far from the pin, every cell 4.0 and its center on the fairway.
+  const origin = { x: hole.pin.x - 5, y: hole.pin.y - 160 }
+  const base = { origin, cell: 5, cols: 2, rows: 2, values: new Float32Array([4, 4, 4, 4]), holeNumber: hole.number }
+  const centers = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([c, r]) => ({ x: origin.x + (c + 0.5) * 5, y: origin.y + (r + 0.5) * 5 }))
+  const at = { x: origin.x + 5, y: origin.y + 5 } // equal weights on all four
+
+  it('moves fairway neighbours to the ball\'s lie by the seed table\'s difference at each cell', () => {
+    const grid: ValueGrid = { ...base, surfaces: ['fairway', 'fairway', 'fairway', 'fairway'] }
+    const want = centers.reduce((s, p) => {
+      const d = dist(p, hole.pin)
+      return s + (4 + seedE('rough', d, 12) - seedE('fairway', d, 12)) / 4
+    }, 0)
+    expect(valueAt(grid, ctx, { pos: at, surface: 'rough' })).toBeCloseTo(want, 5)
+    expect(want).toBeGreaterThan(4) // the rough is worth more strokes than the fairway beside it
+  })
+
+  it('leaves neighbours on the ball\'s own lie, and grids without surfaces, as they were', () => {
+    expect(valueAt({ ...base, surfaces: ['rough', 'rough', 'rough', 'rough'] }, ctx, { pos: at, surface: 'rough' })).toBeCloseTo(4, 5)
+    expect(valueAt(base, ctx, { pos: at, surface: 'rough' })).toBeCloseTo(4, 5)
+  })
 })

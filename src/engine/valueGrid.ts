@@ -20,6 +20,11 @@ export type ValueGrid = {
   /** Row-major (index = row * cols + col), cell centers at origin + (i + 0.5) * cell. Water/OB cells are NaN. */
   values: Float32Array
   holeNumber: number
+  /**
+   * Surface at each cell center (row-major, like values). Lets valueAt correct a neighbour of another
+   * lie to the ball's own (see valueAt). Absent on grids built before it existed: no correction.
+   */
+  surfaces?: Surface[]
 }
 
 export type BuildOptions = { cell?: number; iterations?: number; samples?: number; seed: number }
@@ -37,6 +42,11 @@ const isPenalty = (s: Surface) => s === 'water' || s === 'ob'
  * Expected strokes from `ball`. On the green: expectedPutts. Elsewhere: bilinear lookup that
  * clamps to the edge cells outside the grid (Review Focus 3). Water/OB cells (NaN) are left out
  * of the blend; if all four neighbours are NaN the seed table is used.
+ *
+ * A neighbour whose cell center lies on another surface than the ball (a fairway cell next to a
+ * ball in the rough, say) is first moved to the ball's lie: its value plus the seed table's
+ * difference between the two lies at that cell's distance. Without this a ball just off the
+ * fairway was valued partly as if it sat on the fairway, and vice versa.
  */
 export function valueAt(grid: ValueGrid, ctx: SimContext, ball: BallState): number {
   const { hole, bag } = ctx
@@ -50,8 +60,14 @@ export function valueAt(grid: ValueGrid, ctx: SimContext, ball: BallState): numb
   let sum = 0, wsum = 0
   const add = (r: number, c: number, w: number) => {
     if (w <= 0) return
-    const v = grid.values[r * grid.cols + c]
+    const i = r * grid.cols + c
+    let v = grid.values[i]
     if (Number.isNaN(v)) return
+    const sc = grid.surfaces?.[i]
+    if (sc !== undefined && sc !== ball.surface && !isPenalty(ball.surface)) {
+      const dc = dist({ x: grid.origin.x + (c + 0.5) * grid.cell, y: grid.origin.y + (r + 0.5) * grid.cell }, hole.pin)
+      v += seedE(ball.surface, dc, bag.handicap) - seedE(sc, dc, bag.handicap)
+    }
     sum += v * w
     wsum += w
   }
@@ -314,6 +330,7 @@ export function buildValueGrid(ctx: SimContext, opts: BuildOptions): ValueGrid {
     surfaces[i] = s
     grid.values[i] = isPenalty(s) ? NaN : seedE(s, dist(p, hole.pin), bag.handicap)
   }
+  grid.surfaces = surfaces
 
   const mask = inPlayMask(ctx, grid, surfaces)
   const center = greenCenter(hole)
