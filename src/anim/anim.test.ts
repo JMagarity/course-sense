@@ -144,12 +144,15 @@ describe('flightPlan', () => {
   it('a crosswind bows the flight upwind of the straight line, by drift / 4 mid-flight, and still lands exactly', () => {
     const wind: Wind = { x: 12, y: 0 } // blows toward +x, right of a shot played toward +y
     const shot: ShotInput = { club: '7i', swing: 'full', aim: openFairwayHole.pin }
-    const { plan, r } = run(openFairwayHole, OPEN_FAIRWAY_BALL, shot, 5, wind)
+    const { r } = run(openFairwayHole, OPEN_FAIRWAY_BALL, shot, 5, wind)
     const from = OPEN_FAIRWAY_BALL.pos, land = r.carryPoint
     const carry = dist(from, land)
     const ux = (land.x - from.x) / carry, uy = (land.y - from.y) / carry
     const drift = windEffect(wind, Math.atan2(ux, uy), carry, shot.swing, shot.club).lateral
     expect(drift).toBeGreaterThan(3)
+    // Aim so that the wind is the whole of the miss (the swing itself was dead straight): only the wind bow is left.
+    const aimBearing = Math.atan2(ux, uy) - Math.asin(drift / carry)
+    const plan = flightPlan(from, { ...shot, aim: { x: from.x + 100 * Math.sin(aimBearing), y: from.y + 100 * Math.cos(aimBearing) } }, r, wind)
     // Signed offset to the right of the straight from -> land line, at each moment of the flight.
     const right = (p: { x: number; y: number }) => (p.x - from.x) * uy - (p.y - from.y) * ux
     let tMid = 0, best = Infinity
@@ -166,14 +169,72 @@ describe('flightPlan', () => {
     expect(dist(plan.at(tLand).pos, land)).toBeLessThan(0.5)
     expect(plan.at(plan.duration).pos.x).toBeCloseTo(r.rest.x, 9)
     expect(plan.at(plan.duration).pos.y).toBeCloseTo(r.rest.y, 9)
-    // Calm: no bow.
+    // Calm, and aimed at where it lands (no sideways miss): no bow.
     const calm = run(openFairwayHole, OPEN_FAIRWAY_BALL, shot, 5)
     const cl = calm.r.carryPoint, cc = dist(from, cl)
-    for (let t = 0; t <= calm.plan.duration; t += 0.05) {
-      const s = calm.plan.at(t)
+    const straight = flightPlan(from, { ...shot, aim: cl }, calm.r)
+    for (let t = 0; t <= straight.duration; t += 0.05) {
+      const s = straight.at(t)
       if (s.phase !== 'flight') continue
       expect(Math.abs((s.pos.x - from.x) * (cl.y - from.y) / cc - (s.pos.y - from.y) * (cl.x - from.x) / cc)).toBeLessThan(1e-6)
     }
+  })
+
+  describe('curve', () => {
+    const from = { x: 0, y: 0 }
+    const shot: ShotInput = { club: '7i', swing: 'full', aim: { x: 0, y: 150 } }
+    const land = { x: 12, y: 148 } // finishes right of the aim line
+    const result = (events: ShotResult['events'], mishitFraction?: number): ShotResult => ({
+      end: { pos: land, surface: 'fairway' }, penalty: 0, carryPoint: land, rest: land, path: [from, land], events,
+      ...(mishitFraction === undefined ? {} : { mishitFraction }),
+    })
+    const len = dist(from, land)
+    const ux = (land.x - from.x) / len, uy = (land.y - from.y) / len
+    /** Samples of the flight: how far right of the aim line (x, as it runs along +y) and of the straight line. */
+    const samples = (plan: FlightPlan) => {
+      const out: { x: number; right: number; u: number }[] = []
+      for (let t = 0; t <= plan.duration; t += 0.01) {
+        const s = plan.at(t)
+        if (s.phase !== 'flight') continue
+        out.push({ x: s.pos.x, right: (s.pos.x - from.x) * uy - (s.pos.y - from.y) * ux, u: (s.pos.x * ux + s.pos.y * uy) / len })
+      }
+      return out
+    }
+
+    it('a shot that finishes right of the aim line starts closer to it than a straight line would, and curves out', () => {
+      const plan = flightPlan(from, shot, result([]))
+      const s = samples(plan)
+      const early = s.find(p => p.u >= 0.1)!
+      expect(early.x).toBeGreaterThanOrEqual(0)
+      expect(early.x).toBeLessThan(0.1 * 12 - 0.3) // a straight line would be 0.1 x 12 yd right by now
+      expect(early.right).toBeLessThan(-0.3)       // i.e. left of the straight line: the bow is toward the aim line
+      // Curves out: the sideways speed grows, so the last tenth gains more than the first tenth.
+      const at = (u: number) => (s.find(p => p.u >= u) ?? s[s.length - 1]).x
+      expect(at(1) - at(0.9)).toBeGreaterThan(at(0.1) - at(0))
+      // Bow is 0 at both ends and the ball lands exactly.
+      expect(Math.abs(s[0].right)).toBeLessThan(0.05)
+      const end = plan.at(plan.duration).pos
+      expect(end.x).toBeCloseTo(land.x, 9)
+      expect(end.y).toBeCloseTo(land.y, 9)
+    })
+
+    it('a miss to the left mirrors it, and a shot on the aim line does not curve', () => {
+      const left = { x: -12, y: 148 }
+      const lr: ShotResult = { ...result([]), carryPoint: left, rest: left, end: { pos: left, surface: 'fairway' } }
+      const early = samples(flightPlan(from, shot, lr)).find(p => p.u >= 0.1)!
+      expect(early.x).toBeLessThanOrEqual(0)
+      expect(early.x).toBeGreaterThan(-0.1 * 12 + 0.3)
+      const on = { x: 0, y: 148 }
+      const onr: ShotResult = { ...result([]), carryPoint: on, rest: on, end: { pos: on, surface: 'fairway' } }
+      for (const p of samples(flightPlan(from, shot, onr))) expect(Math.abs(p.x)).toBeLessThan(1e-6)
+    })
+
+    it('a mishit curves more than the same line struck cleanly', () => {
+      const maxBow = (plan: FlightPlan) => Math.max(...samples(plan).map(p => Math.abs(p.right)))
+      const clean = maxBow(flightPlan(from, shot, result([])))
+      const mis = maxBow(flightPlan(from, shot, result(['mishit'], 0.5)))
+      expect(mis).toBeGreaterThan(clean + 0.3)
+    })
   })
 
   it('cosmeticSeed is deterministic and differs from the plain shot seed', () => {

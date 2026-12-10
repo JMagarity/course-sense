@@ -26,6 +26,9 @@ export const MAX_DURATION = 5.5
 /** The apex is at most this fraction of the actual carry, so a topped or short shot flies low. */
 export const APEX_PER_CARRY = 0.3
 const TREE_DROP = 0.35
+/** Share of its sideways miss the ball starts out with (it bends out to the rest); a mishit starts nearer the aim line. */
+export const CURVE_START = 0.35
+export const MISHIT_CURVE_START = 0.1
 const SHORT_GAME = new Set(['chip', 'pitch', 'lob'])
 
 function apexFor(shot: ShotInput): number {
@@ -59,8 +62,8 @@ const arc = (h: number, u: number) => 4 * h * u * (1 - u)
 type Seg = { phase: FlightPhase; d: number; pos: (u: number) => Point3 }
 
 /**
- * Animation of a shot the engine has played. `wind` only bends the drawn arc: the ball starts out
- * on the upwind side of the straight line and drifts back onto it, so it still lands where the engine put it.
+ * Animation of a shot the engine has played. The drawn arc is bent (by the wind, and by the shot's sideways
+ * miss from the aim line) but it always lands where the engine put it.
  */
 export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult, wind: Wind = CALM): FlightPlan {
   const rest = result.rest
@@ -85,9 +88,22 @@ export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult, wind
   const drift = carry > 1e-9 && (wind.x !== 0 || wind.y !== 0)
     ? windEffect(wind, Math.atan2(lineX, lineY), carry, shot.swing, shot.club).lateral
     : 0
+  // Curve: the engine's line (from -> landing) is the aim line plus a sideways miss. The ball starts out
+  // nearer the aim line (CURVE_START of the miss) and bends out to the exact landing point. Measured in
+  // yards to the right of the aim line, minus the wind's share (the wind bow already draws that).
+  const aimDx = shot.aim.x - from.x
+  const aimDy = shot.aim.y - from.y
+  const aimLen = Math.hypot(aimDx, aimDy)
+  const miss = aimLen > 1e-9 && carry > 1e-9
+    ? ((target.x - from.x) * aimDy - (target.y - from.y) * aimDx) / aimLen
+    : 0
+  const start = result.events.includes('mishit') ? MISHIT_CURVE_START : CURVE_START
+  // Position along f(u) = start*u + (1-start)*u^2 of the miss, against the straight line u: a bow of
+  // -(1-start) * miss * u(1-u), 0 at both ends, like the wind bow.
+  const bow = drift + (1 - start) * (miss - drift)
   // Right of the line of travel is (lineY, -lineX).
-  const bowAt = (p: Vec2, u: number): Vec2 => {
-    const k = -drift * u * (1 - u)
+  const bowAt = (p: Vec2, u: number, amp = 1): Vec2 => {
+    const k = -bow * amp * u * (1 - u)
     return { x: p.x + lineY * k, y: p.y - lineX * k }
   }
 
@@ -95,9 +111,10 @@ export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult, wind
 
   if (treeHit) {
     const frac = carry > 1e-9 ? Math.min(1, dist(from, result.carryPoint) / carry) : 1
-    const cut = bowAt(lerp2(from, target, frac), frac)
+    // The bow is scaled to the part flown, so it is 0 at the cut too and the ball drops onto the rest point.
+    const cut = result.carryPoint
     const zCut = arc(apex, frac)
-    segs.push({ phase: 'flight', d: flightD * frac, pos: u => p3(bowAt(lerp2(from, target, frac * u), frac * u), arc(apex, frac * u)) })
+    segs.push({ phase: 'flight', d: flightD * frac, pos: u => p3(bowAt(lerp2(from, target, frac * u), u, frac), arc(apex, frac * u)) })
     segs.push({ phase: 'drop', d: TREE_DROP + 0.12 * Math.sqrt(zCut), pos: u => p3(cut, zCut * (1 - u * u)) })
   } else {
     const land = result.carryPoint
