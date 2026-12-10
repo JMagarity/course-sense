@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+// Every test here builds a hole's value grid (~1-3 s alone); with the whole suite running in parallel
+// that can pass the default 5 s limit, so the file gets room. Speed is checked by `npm run test:perf`.
+vi.setConfig({ testTimeout: 30_000 })
 import * as valueGrid from '../engine/valueGrid'
 vi.mock('../engine/valueGrid', async orig => {
   const m = await orig<typeof import('../engine/valueGrid')>()

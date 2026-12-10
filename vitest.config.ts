@@ -5,6 +5,6 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: 'jsdom',
-    exclude: ['**/node_modules/**', '**/dist/**', '**/*.calibrate.test.ts'],
+    exclude: ['**/node_modules/**', '**/dist/**', '**/*.calibrate.test.ts', '**/*.perf.test.ts'],
   },
 })

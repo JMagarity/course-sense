@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "calibrate": "vitest run -c vitest.calibrate.config.ts"
+    "calibrate": "vitest run -c vitest.calibrate.config.ts",
+    "test:perf": "vitest run -c vitest.perf.config.ts"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.1",
