@@ -3,6 +3,7 @@ import type { PlayerProfile } from '../engine/player'
 import type { ShotResult } from '../engine/shot'
 import type { ShotGrade } from '../engine/evaluate'
 import type { Category } from '../engine/round'
+import type { ValueGrid } from '../engine/valueGrid'
 import type { WorkerIn, WorkerOut } from './messages'
 
 export type HitOutcome = { result: ShotResult; grade: ShotGrade; category: Category }
@@ -49,8 +50,11 @@ export class EngineClient {
     await this.request(reqId => ({ type: 'init', reqId, course, profile, seed, wind }))
   }
 
-  async loadHole(i: number): Promise<void> {
-    await this.request(reqId => ({ type: 'loadHole', reqId, holeIndex: i }))
+  /** Loads hole `i`; resolves with a copy of its expected-strokes grid, for the strokes-gained map. */
+  async loadHole(i: number): Promise<ValueGrid> {
+    const m = await this.request(reqId => ({ type: 'loadHole', reqId, holeIndex: i }))
+    if (m.type !== 'holeReady') throw new Error(`Unexpected reply: ${m.type}`)
+    return m.grid
   }
 
   /** `stroke` = strokes already taken on this hole; with the round seed it fixes the shot's randomness. */

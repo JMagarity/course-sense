@@ -56,10 +56,10 @@ export function handleMessage(msg: WorkerIn, post: (m: WorkerOut) => void): void
         }
         const t0 = Date.now()
         const i = msg.holeIndex
-        gridFor(s, i)
+        const grid = gridFor(s, i)
         s.holeIndex = i
         for (const k of [...s.grids.keys()]) if (k < i) s.grids.delete(k)
-        post({ type: 'holeReady', reqId: msg.reqId, holeIndex: i, ms: Date.now() - t0 })
+        post({ type: 'holeReady', reqId: msg.reqId, holeIndex: i, ms: Date.now() - t0, grid: { ...grid, origin: { ...grid.origin }, values: grid.values.slice() } })
         // The next hole's grid is built only after this hole's first shot has been answered (see 'hit'):
         // the build is synchronous (about 2 s on a phone), so starting it here would block that shot.
         s.prebuildFor = i
@@ -98,9 +98,9 @@ export function handleMessage(msg: WorkerIn, post: (m: WorkerOut) => void): void
 // Real worker entry: only wire up when actually running inside a dedicated worker.
 const scope = globalThis as unknown as {
   WorkerGlobalScope?: new () => unknown
-  postMessage: (m: WorkerOut) => void
+  postMessage: (m: WorkerOut, transfer?: Transferable[]) => void
   onmessage: ((e: MessageEvent<WorkerIn>) => void) | null
 }
 if (typeof scope.WorkerGlobalScope !== 'undefined' && globalThis instanceof scope.WorkerGlobalScope) {
-  scope.onmessage = e => handleMessage(e.data, m => scope.postMessage(m))
+  scope.onmessage = e => handleMessage(e.data, m => scope.postMessage(m, m.type === 'holeReady' ? [m.grid.values.buffer] : []))
 }

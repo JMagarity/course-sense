@@ -45,6 +45,18 @@ describe('EngineClient with an in-process worker', () => {
     expect(r.result.end).toBeDefined()
   })
 
+  it('loadHole resolves with a copy of the hole grid, not the worker\'s own array', async () => {
+    const client = new EngineClient(fakeWorker() as unknown as Worker)
+    await client.init(course, profile, 99)
+    const grid = await client.loadHole(0)
+    expect(grid.holeNumber).toBe(openFairwayHole.number)
+    expect(grid.values).toBeInstanceOf(Float32Array)
+    expect(grid.values.length).toBe(grid.cols * grid.rows)
+    grid.values.fill(99) // scribbling on the copy must not corrupt the grid the worker grades with
+    const again = await client.loadHole(0)
+    expect(again.values[0]).not.toBe(99)
+  })
+
   it('is deterministic per (seed, hole, stroke) and varies with stroke', async () => {
     const run = async (stroke: number) => {
       const client = new EngineClient(fakeWorker() as unknown as Worker)

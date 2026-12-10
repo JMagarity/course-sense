@@ -3,6 +3,7 @@ import type { PlayerProfile } from '../engine/player'
 import type { ShotResult } from '../engine/shot'
 import type { ShotGrade } from '../engine/evaluate'
 import type { Category } from '../engine/round'
+import type { ValueGrid } from '../engine/valueGrid'
 
 /** Requests carry a reqId; the worker echoes it on the reply so the client can match promises. */
 export type WorkerIn =
@@ -13,6 +14,7 @@ export type WorkerIn =
 
 export type WorkerOut =
   | { type: 'ready'; reqId: number }
-  | { type: 'holeReady'; reqId: number; holeIndex: number; ms: number }
+  /** `grid` is a copy of the hole's expected-strokes grid for the map (its buffer is transferred, not cloned). */
+  | { type: 'holeReady'; reqId: number; holeIndex: number; ms: number; grid: ValueGrid }
   | { type: 'hitResult'; reqId: number; result: ShotResult; grade: ShotGrade; category: Category }
   | { type: 'error'; reqId?: number; message: string }
