@@ -87,6 +87,18 @@ describe('flightPlan', () => {
     expect(mis).toBeGreaterThan(0)
   })
 
+  it('landAt is when the ball first comes down: flight ends, or the tree drop ends', () => {
+    for (let i = 0; i < 40; i++) {
+      const hole = i % 2 ? openFairwayHole : deepRoughTreesHole
+      const ball = i % 2 ? OPEN_FAIRWAY_BALL : DEEP_ROUGH_TREES_BALL
+      const { plan } = run(hole, ball, { club: '7i', swing: 'full', aim: hole.pin }, i + 1)
+      const before = plan.at(plan.landAt - 1e-6).phase
+      expect(['flight', 'drop']).toContain(before)
+      expect(['flight', 'drop']).not.toContain(plan.at(plan.landAt + 1e-6).phase)
+      expect(plan.landAt).toBeLessThanOrEqual(plan.duration)
+    }
+  })
+
   it('OB: label', () => {
     let found = 0
     for (let s = 1; s < 100; s++) {

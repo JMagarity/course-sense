@@ -27,6 +27,7 @@ const flight: FlightPlan = {
   rest: { x: 0, y: 150 },
   end: { x: 0, y: 150 },
   label: null,
+  landAt: 0,
   at: (t) => ({ pos: { x: 0, y: Math.min(t, 2) * 75, z: t < 2 ? 10 : 0 }, phase: t < 2 ? 'flight' : 'rest' }),
 }
 const wind = { x: 3, y: -4 }

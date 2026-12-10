@@ -12,6 +12,8 @@ export type FlightPlan = {
   rest: Vec2
   end: Vec2
   label: string | null
+  /** When the ball first comes down (end of the flight, or of the drop from a tree), in seconds. */
+  landAt: number
 }
 
 export const ANIM_SALT = 0x414e494d
@@ -140,12 +142,18 @@ export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult, wind
   const k = raw > MAX_DURATION ? MAX_DURATION / raw : 1
   const timed = segs.map(g => ({ ...g, d: g.d * k }))
   const duration = raw * k
+  let landAt = 0
+  for (let i = 0, t = 0; i < timed.length; i++) {
+    t += timed[i].d
+    if (timed[i].phase === 'flight' || timed[i].phase === 'drop') landAt = t
+  }
 
   return {
     duration,
     rest,
     end: result.end.pos,
     label,
+    landAt,
     at(t) {
       if (t >= duration) return { pos: p3(rest, 0), phase: 'rest' }
       let start = 0

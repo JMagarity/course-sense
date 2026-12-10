@@ -24,6 +24,8 @@ export const CLOSEUP_EASE = 1.2
 /** Hold on the final state: a holed putt stays a little longer so the drop is seen. */
 export const END_HOLD = 0.5
 export const HOLED_HOLD = 1.0
+/** Hold at the end of a shot with a label (mishit, water, OB…), so it can be read. */
+export const LABEL_HOLD = 2.0
 export const PUTT_GAP = 0.4
 
 /** A plan laid out on one clock: flight, a gap, the putts, then a short hold on the final state. */
@@ -57,7 +59,7 @@ export function makeTimeline(f: FlightPlan | null, p: PuttPlan | null, rest0: Ve
   const puttStart = F + (p ? PUTT_GAP : 0)
   const playEnd = puttStart + P
   const startPos: Point3 = f ? f.at(0).pos : p ? p.at(0) : { x: rest0.x, y: rest0.y, z: 0 }
-  const hold = endsHoled(p) ? HOLED_HOLD : END_HOLD
+  const hold = endsHoled(p) ? HOLED_HOLD : f?.label ? LABEL_HOLD : END_HOLD
   return { flight: f, putts: p, F, P, puttStart, playEnd, total: playEnd + hold, startPos, dir0: unit(startPos, f?.rest ?? pin, fallbackDir) }
 }
 

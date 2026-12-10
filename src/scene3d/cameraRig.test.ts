@@ -18,6 +18,7 @@ function chip(from: Vec2, land: Vec2, rest: Vec2): FlightPlan {
     rest,
     end: rest,
     label: null,
+    landAt: H + A,
     at(t) {
       if (t < H) return { pos: { ...from, z: 0 }, phase: 'hold' as FlightPhase }
       if (t < H + A) {
@@ -162,3 +163,15 @@ function turn(a: { pos: { x: number; y: number; z: number }; look: { x: number; 
   const p = dir(a), q = dir(b)
   return (Math.acos(Math.min(1, Math.max(-1, p.x * q.x + p.y * q.y + p.z * q.z))) * 180) / Math.PI
 }
+
+describe('camera rig: a labelled shot holds longer', () => {
+  it('holds LABEL_HOLD at the end when the flight has a label, END_HOLD otherwise', async () => {
+    const { END_HOLD, LABEL_HOLD } = await import('./cameraRig')
+    const from: Vec2 = { x: pin.x, y: pin.y - 40 }, land: Vec2 = { x: pin.x, y: pin.y - 15 }, rest: Vec2 = { x: pin.x, y: pin.y - 10 }
+    const plain = chip(from, land, rest)
+    const labelled = { ...plain, label: 'Mishit · 40% distance' }
+    expect(LABEL_HOLD).toBe(2)
+    expect(makeTimeline(plain, null, from, pin, fallback).total).toBeCloseTo(plain.duration + END_HOLD)
+    expect(makeTimeline(labelled, null, from, pin, fallback).total).toBeCloseTo(plain.duration + LABEL_HOLD)
+  })
+})

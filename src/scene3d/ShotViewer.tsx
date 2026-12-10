@@ -234,7 +234,7 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
       }
 
       // HUD changes only at a few moments, so React sees few updates.
-      const label = f && t >= F ? f.label : null
+      const label = f && t >= f.landAt ? f.label : null
       const puttsDone = p && t >= playEnd ? p.putts.length : 0
       if (label !== hudLabel || puttsDone !== hudPutts) {
         hudLabel = label
