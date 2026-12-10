@@ -1045,3 +1045,21 @@ describe('Play: 3D aiming view near the green', () => {
     expect(screen.queryByRole('button', { name: '3D view' })).toBeNull()
   })
 })
+
+describe('Play: wind arrow in the 3D aiming view', () => {
+  it('turns the arrow so up the screen is the line from the ball to the pin', async () => {
+    const hole = course.holes[0]
+    const ball = { x: hole.pin.x + 12, y: hole.pin.y + 14 } // beside and past the pin: the view faces back down the hole
+    saveActiveRound({ ...newRound(course, profile, 4242, Date.now(), { wind: true }), ball: { pos: ball, surface: 'rough' } })
+    const round = loadActiveRound()!
+    const wind = roundWind(round, hole)
+    function AimViewer() { return <div data-testid="fake-aim-view" /> }
+    const client = { init: vi.fn(async () => {}), loadHole: vi.fn(async () => {}), hit: vi.fn() } as unknown as PlayClient
+    render(<Play client={client} onExit={() => {}} animate={false} aimViewer={AimViewer} />)
+    await waitFor(() => expect(screen.getByTestId('fake-aim-view')).toBeTruthy())
+    const g = document.querySelector('.wind-indicator g')!
+    const angle = Number(/rotate\(([-\d.e]+)\)/.exec(g.getAttribute('transform')!)![1])
+    const up = (Math.atan2(hole.pin.x - ball.x, hole.pin.y - ball.y) * 180) / Math.PI
+    expect(angle).toBeCloseTo((Math.atan2(wind.x, wind.y) * 180) / Math.PI - up, 6)
+  })
+})

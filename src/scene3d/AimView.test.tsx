@@ -7,6 +7,9 @@ const support = vi.hoisted(() => ({ canUseWebGL: vi.fn(() => true) }))
 vi.mock('./support', () => support)
 
 import AimView from './AimView'
+import * as THREE from 'three'
+import { aimCamera, groundPoint } from './aimRig'
+import { FOV } from './style'
 import { setRendererFactory } from './renderer'
 
 function fakeRenderer() {
@@ -71,8 +74,16 @@ describe('AimView', () => {
     const { getByTestId } = render(<AimView hole={hole} ball={ball} aim={null} onAim={onAim} onUnsupported={vi.fn()} />)
     const el = getByTestId('aim-view')
     vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(rect(800, 400))
-    fireEvent.click(el, { clientX: 400, clientY: 200 })
-    expect(offLine(onAim.mock.calls[0][0]).side).toBeLessThan(0.5)
+    // Off-centre, where the aspect matters: x 700 of 800 is NDC 0.75, y 300 of 400 is NDC -0.5.
+    fireEvent.click(el, { clientX: 700, clientY: 300 })
+    const c = new THREE.PerspectiveCamera(FOV, 2, 0.1, 900)
+    const { pos, look } = aimCamera(ball, hole.pin)
+    c.position.set(pos.x, pos.y, pos.z)
+    c.lookAt(look.x, look.y, look.z)
+    const want = groundPoint(0.75, -0.5, c)!
+    const got = onAim.mock.calls[0][0]
+    expect(got.x).toBeCloseTo(want.x, 6)
+    expect(got.y).toBeCloseTo(want.y, 6)
   })
 
   it('draws again when the aim or carry changes, and disposes the renderer on unmount', () => {

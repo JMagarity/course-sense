@@ -1,6 +1,8 @@
 import { loadCourse } from '../../course/course'
 import { MAX_HOLE_STROKES, type RoundState } from '../../engine/round'
+import { useState } from 'react'
 import { fmtSG } from '../format'
+import { FeedbackCard } from './FeedbackCard'
 import { HoleStrokes, strokeRows } from './HoleStrokes'
 
 const course = loadCourse()
@@ -30,14 +32,26 @@ export function holeResultLine(round: RoundState, holeIndex: number, putts?: num
 export function HoleResultCard({ round, holeIndex, putts, last, onNext }: Props) {
   const hole = course.holes[holeIndex]
   const records = round.shots.filter(r => r.hole === holeIndex)
-  const total = records.length > 0 ? strokeRows(records, hole).total : undefined
+  const pickedUp = round.pickedUp[holeIndex] ?? false
+  const total = records.length > 0
+    ? strokeRows(records, hole, { score: round.scores[holeIndex] ?? 0, pickedUp }).total : undefined
+  const lastShot = records.at(-1)
+  const [showLast, setShowLast] = useState(false)
   return (
     <section className="hole-result stack" aria-label={`Hole ${hole.number} result`}>
       <p className="label">Hole {hole.number} · Par {hole.par}</p>
       <h1 className="hole-result-line">{holeResultLine(round, holeIndex, putts)}</h1>
       {round.pickedUp[holeIndex] && <p className="muted">The hole stopped at the {MAX_HOLE_STROKES}-stroke limit.</p>}
       {total !== undefined && <p className="hole-sg">Strokes gained: {fmtSG(total)}</p>}
-      {records.length > 0 && <><hr /><HoleStrokes records={records} hole={hole} /></>}
+      {records.length > 0 && <><hr /><HoleStrokes records={records} hole={hole} pickedUp={pickedUp} /></>}
+      {lastShot && (
+        <>
+          <button type="button" className="link" aria-expanded={showLast} onClick={() => setShowLast(v => !v)}>
+            {showLast ? 'Hide last shot' : 'Last shot in detail'}
+          </button>
+          {showLast && <div className="result"><FeedbackCard grade={lastShot.grade} hole={hole} from={lastShot.from.pos} /></div>}
+        </>
+      )}
       <hr />
       <button className="primary" onClick={onNext}>{last ? 'See round summary' : 'Next hole'}</button>
     </section>

@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentTyp
 import { cosmeticSeed, flightPlan, type FlightPlan } from '../../anim/flightPlan'
 import { puttPlan, type PuttPlan } from '../../anim/puttPlan'
 import { loadCourse } from '../../course/course'
-import { dist, distToSurface } from '../../engine/geometry'
+import { bearing, dist, distToSurface } from '../../engine/geometry'
 import { buildBag } from '../../engine/player'
 import { acknowledgeHole, applyShot, MAX_HOLE_STROKES, roundWind, type RoundState, type ShotRecord } from '../../engine/round'
 import type { Wind } from '../../engine/wind'
@@ -407,7 +407,8 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
             <Suspense fallback={<div className="shot-camera-loading" aria-hidden="true" />}>
               <AimViewer hole={hole} ball={ball.pos} aim={aim} carry={ring} onAim={setAim} onUnsupported={onAim3dUnsupported} />
             </Suspense>
-            {round.wind && <WindIndicator wind={wind} holeUp={0} />}
+            {/* Up the screen is the line from the ball to the pin here, not the hole's +y. */}
+            {round.wind && <WindIndicator wind={wind} holeUp={(bearing(ball.pos, hole.pin) * 180) / Math.PI} />}
           </div>
         ) : (
           <>

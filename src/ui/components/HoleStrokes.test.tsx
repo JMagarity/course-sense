@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { HoleStrokes, strokeRows } from './HoleStrokes'
 import { OPEN_FAIRWAY_BALL, openFairwayHole as hole } from '../../course/fixtures'
 import type { OptionEval } from '../../engine/evaluate'
@@ -55,6 +55,17 @@ describe('strokeRows', () => {
     expect(total).toBeCloseTo(0)
   })
 
+  it('with the score given, the total is the expectation before the first shot minus the score', () => {
+    // Before the first shot 5.0; a putted-out 5 is 0.00, the same as the rows' sum above.
+    expect(strokeRows(records, hole, { score: 5, pickedUp: false }).total).toBeCloseTo(0)
+  })
+
+  it('a hole picked up at the cap: no putts row, and the total counts the capped score', () => {
+    const { putts, total } = strokeRows(records, hole, { score: 10, pickedUp: true })
+    expect(putts).toBeNull()
+    expect(total).toBeCloseTo(5.0 - 10)
+  })
+
   it('has no putts row when the hole ended without putting, and no total for a legacy shot', () => {
     const { putts, total } = strokeRows([rec(five, punch, 5.0, 3.4, { legacy: true })], hole)
     expect(putts).toBeNull()
@@ -84,5 +95,24 @@ describe('HoleStrokes', () => {
     render(<HoleStrokes records={[rec(five, punch, 5.0, 3.4, { legacy: true })]} hole={hole} />)
     expect(screen.getByText('–')).toBeTruthy()
     expect(screen.getByText('Best: Punch out to the fairway')).toBeTruthy()
+  })
+})
+
+describe('HoleResultCard', () => {
+  it('opens the last shot in detail on request, and leaves out the putts on a picked-up hole', async () => {
+    const { HoleResultCard } = await import('./HoleResultCard')
+    const { loadCourse } = await import('../../course/course')
+    const { newRound } = await import('../../engine/round')
+    const course = loadCourse()
+    const profile = { handicap: 12, carryOverrides: {}, mode: 'real' as const, inBag: ['D', '7i', 'SW', 'P'] as const }
+    const r0 = newRound(course, { ...profile, inBag: [...profile.inBag] }, 1)
+    const shots = [rec(five, punch, 5.0, 3.4, { putts: 3 })].map(x => ({ ...x, hole: 0 }))
+    const round = { ...r0, shots, scores: [10, ...r0.scores.slice(1)], pickedUp: [true, ...r0.pickedUp.slice(1)] }
+    render(<HoleResultCard round={round} holeIndex={0} last={false} onNext={() => {}} />)
+    expect(screen.queryByText(/^Putts:/)).toBeNull()
+    expect(screen.getByText(`Strokes gained: ${'−5.00'}`)).toBeTruthy()
+    expect(screen.queryByText(/^Best play:/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Last shot in detail' }))
+    expect(screen.getByText(/^Best play: Punch out to the fairway/)).toBeTruthy()
   })
 })

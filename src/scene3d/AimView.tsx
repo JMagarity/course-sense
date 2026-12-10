@@ -79,9 +79,6 @@ export default function AimView({ hole, ball, aim, carry, onAim, onUnsupported }
       own(new THREE.SphereGeometry(BALL_R, 20, 14)),
       own(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.35, emissive: '#ffffff', emissiveIntensity: 0.25 })),
     )
-    const k = screenScale(BALL_R, Math.hypot(pos.x - bx, pos.y, pos.z + by), FOV, 600, BALL_MIN_PX)
-    ballMesh.scale.setScalar(k)
-    ballMesh.position.set(bx, 0.1 + BALL_R * k, -by)
     ballMesh.castShadow = true
 
     // Marks draw over every surface: the green's polygon offset would otherwise hide them at this low angle.
@@ -93,7 +90,11 @@ export default function AimView({ hole, ball, aim, carry, onAim, onUnsupported }
     line.frustumCulled = false
     aimMark.renderOrder = line.renderOrder = 10
     const ringMat = own(new THREE.MeshBasicMaterial({ color: COLORS.trail, transparent: true, opacity: 0.7, depthTest: false, depthWrite: false, side: THREE.DoubleSide }))
-    let carryRing: THREE.Mesh | null = null
+    // A thin ring of radius 1, scaled to the carry: nothing is rebuilt as the aim or the club changes.
+    const carryRing = flat(new THREE.Mesh(own(new THREE.RingGeometry(0.992, 1.008, 160)), ringMat))
+    carryRing.position.set(bx, MARK_Y, -by)
+    carryRing.renderOrder = 9
+    scene.add(carryRing)
     scene.add(ballMesh, aimMark, line)
 
     const pinGroup = scene.getObjectByName('pin')
@@ -105,6 +106,9 @@ export default function AimView({ hole, ball, aim, carry, onAim, onUnsupported }
       camera.updateProjectionMatrix()
       // The flag never shrinks below a readable size, as in the shot camera.
       pinGroup?.scale.setScalar(screenScale(FLAG_H, camera.position.distanceTo(pinV), FOV, h, FLAG_MIN_PX))
+      const k = screenScale(BALL_R, Math.hypot(pos.x - bx, pos.y, pos.z + by), FOV, h, BALL_MIN_PX)
+      ballMesh.scale.setScalar(k)
+      ballMesh.position.set(bx, 0.1 + BALL_R * k, -by)
     }
     const draw = (a: Vec2 | null, c: number | undefined) => {
       aimMark.visible = line.visible = a !== null
@@ -116,13 +120,8 @@ export default function AimView({ hole, ball, aim, carry, onAim, onUnsupported }
         p.needsUpdate = true
         line.computeLineDistances()
       }
-      if (carryRing) { scene.remove(carryRing); carryRing.geometry.dispose(); carryRing = null }
-      if (c !== undefined && c > 0) {
-        carryRing = flat(new THREE.Mesh(new THREE.RingGeometry(Math.max(0, c - 0.15), c + 0.15, 128), ringMat))
-        carryRing.position.set(bx, MARK_Y, -by)
-        carryRing.renderOrder = 9
-        scene.add(carryRing)
-      }
+      carryRing.visible = c !== undefined && c > 0
+      if (carryRing.visible) carryRing.scale.setScalar(c as number)
       renderer.render(scene, camera)
     }
     const redraw = () => { resize(); draw(latest.current.aim, latest.current.carry) }
@@ -136,7 +135,6 @@ export default function AimView({ hole, ball, aim, carry, onAim, onUnsupported }
       liveRef.current = null
       ro?.disconnect()
       window.removeEventListener('resize', redraw)
-      carryRing?.geometry.dispose()
       disposeScene()
       for (const o of owned) o.dispose()
       renderer.forceContextLoss?.()
@@ -166,7 +164,7 @@ export default function AimView({ hole, ball, aim, carry, onAim, onUnsupported }
   }
 
   return (
-    <div data-testid="aim-view" className="aim-view" role="button" tabIndex={-1} aria-label="3D view. Tap to aim."
+    <div data-testid="aim-view" className="aim-view" role="img" aria-label="3D view from behind the ball. Tap the ground to aim; Map switches to the overhead map."
       onClick={onClick}
       style={{ position: 'relative', width: '100%', height: '100%', minHeight: 320, overflow: 'hidden', cursor: 'crosshair', background: COLORS.skyBottom }}>
       <div ref={hostRef} style={{ position: 'absolute', inset: 0 }} />

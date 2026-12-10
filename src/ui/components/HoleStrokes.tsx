@@ -24,7 +24,9 @@ export type PuttRow = { putts: number; expected: number; sg: number }
  * (strokesGained - execution + chosen.value), and after it (on the green, the expected putts) from
  * chosen.value - execution - 1 - penalty, so with the putts the strokes gained add up to the hole's.
  */
-export function strokeRows(records: ShotRecord[], hole: Hole): { rows: StrokeRow[]; putts: PuttRow | null; total?: number } {
+export function strokeRows(
+  records: ShotRecord[], hole: Hole, end?: { score: number; pickedUp: boolean },
+): { rows: StrokeRow[]; putts: PuttRow | null; total?: number } {
   let stroke = 1
   const rows = records.map((r): StrokeRow => {
     const { chosen, best, decisionCost, execution, strokesGained } = r.grade
@@ -47,19 +49,24 @@ export function strokeRows(records: ShotRecord[], hole: Hole): { rows: StrokeRow
   })
   const last = records.at(-1)
   let putts: PuttRow | null = null
-  if (last && last.result.putts !== undefined && last.result.putts > 0) {
+  // A hole picked up at the stroke cap was not putted out: no putts row.
+  if (last && !end?.pickedUp && last.result.putts !== undefined && last.result.putts > 0) {
     const expected = last.grade.chosen.value - last.grade.execution - 1 - last.result.penalty
     putts = { putts: last.result.putts, expected, sg: expected - last.result.putts }
   }
-  const total = rows.every(x => x.sg !== undefined)
-    ? rows.reduce((s, x) => s + (x.sg as number), 0) + (putts?.sg ?? 0)
-    : undefined
+  // The hole's strokes gained: the expectation before the first shot minus the score. Over a putted-out
+  // hole this equals the rows' sum; on a picked-up hole it counts the capped score, as the card does.
+  const first = records[0]
+  const total = !rows.every(x => x.sg !== undefined) ? undefined
+    : end && first
+      ? (first.grade.strokesGained as number) - first.grade.execution + first.grade.chosen.value - end.score
+      : rows.reduce((s, x) => s + (x.sg as number), 0) + (putts?.sg ?? 0)
   return { rows, putts, total }
 }
 
 /** Every stroke of a hole: your play and its strokes gained, against the best option. */
-export function HoleStrokes({ records, hole }: { records: ShotRecord[]; hole: Hole }) {
-  const { rows, putts } = strokeRows(records, hole)
+export function HoleStrokes({ records, hole, pickedUp = false }: { records: ShotRecord[]; hole: Hole; pickedUp?: boolean }) {
+  const { rows, putts } = strokeRows(records, hole, { score: 0, pickedUp })
   const num = (n?: number) => (n === undefined ? '–' : fmtSG(n))
   return (
     <ol className="strokes" aria-label="Strokes">
