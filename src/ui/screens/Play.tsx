@@ -7,7 +7,7 @@ import { buildBag } from '../../engine/player'
 import { acknowledgeHole, applyShot, MAX_HOLE_STROKES, roundWind, type RoundState, type ShotRecord } from '../../engine/round'
 import type { Wind } from '../../engine/wind'
 import { allowedSwings, carryForLie, type SimContext } from '../../engine/shot'
-import { sgReach, strokesGained, strokesGainedMap } from '../../engine/strokesGained'
+import { sgBand, sgBandToPin, sgDisplay, sgReach, strokesGained, strokesGainedMap } from '../../engine/strokesGained'
 import { valueAt, type ValueGrid } from '../../engine/valueGrid'
 import type { Hole, ShotInput, Surface, Vec2 } from '../../engine/types'
 import type { ShotViewerProps, UnsupportedReason } from '../../scene3d/ShotViewer'
@@ -199,13 +199,22 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
     const { result } = last
     const sg = last.grade.strokesGained ?? strokesGained(before, valueAt(gridNow, ctx, result.end), result.penalty)
     const finish = { pos: result.rest ?? result.end.pos, sg }
-    const map = strokesGainedMap(ctx, gridNow, last.from, before, sgReach(ctx, last.shot.club), finish)
+    const full = strokesGainedMap(ctx, gridNow, last.from, before, sgReach(ctx, last.shot.club), finish)
+    const map = sgDisplay(full, sgBand(ctx, last.from, last.shot.club, last.shot.swing, last.shot.aim), finish.pos)
     return { map, from: last.from.pos, finish }
   }, [ctx, gridNow, last, holeIndex, hold])
-  const sgBefore = useMemo(() => {
+  // The full-reach map is worked out once per position; the band (the chosen club's, else the club nearest
+  // the pin) is a cheap display pass on top, so aiming does not redo the work.
+  const sgBeforeFull = useMemo(() => {
     if (!settings.sgMapBefore || !ctx || !gridNow || !ball) return null
-    return { map: strokesGainedMap(ctx, gridNow, ball, valueAt(gridNow, ctx, ball), sgReach(ctx)) }
+    return strokesGainedMap(ctx, gridNow, ball, valueAt(gridNow, ctx, ball), sgReach(ctx))
   }, [settings.sgMapBefore, ctx, gridNow, ball])
+  const sgBefore = useMemo(() => {
+    if (!sgBeforeFull || !ctx || !ball) return null
+    const picked = choice && options.some(o => o.club === choice.club && o.swings.includes(choice.swing)) ? choice : null
+    const band = picked ? sgBand(ctx, ball, picked.club, picked.swing, aim ?? ctx.hole.pin) : sgBandToPin(ctx, ball)
+    return { map: sgDisplay(sgBeforeFull, band) }
+  }, [sgBeforeFull, ctx, ball, choice, options, aim])
 
   if (!round || !ctx || !ball) {
     return (

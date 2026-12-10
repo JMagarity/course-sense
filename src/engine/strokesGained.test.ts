@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sgReach, strokesGained, strokesGainedMap } from './strokesGained'
+import { bandWeight, sgBand, sgBandToPin, sgDisplay, sgReach, strokesGained, strokesGainedMap, type SgMap } from './strokesGained'
 import { buildValueGrid, valueAt } from './valueGrid'
 import { buildBag } from './player'
 import { expectedPutts } from './putting'
@@ -124,5 +124,66 @@ describe('sgReach', () => {
     expect(sgReach(ctx, 'PW')).toBeLessThan(sgReach(ctx, '7i'))
     expect(sgReach(ctx)).toBeGreaterThanOrEqual(sgReach(ctx, 'D'))
     expect(sgReach(ctx, 'PW')).toBeGreaterThan(80)
+  })
+})
+
+describe('sgBand and sgDisplay', () => {
+  const ctx = ctxFor(openFairwayHole)
+  const grid = buildValueGrid(ctx, quick)
+  const from: BallState = { pos: { x: 0, y: 0 }, surface: 'tee' }
+  const before = valueAt(grid, ctx, from)
+  const aim = { x: from.pos.x, y: from.pos.y + 200 }
+  const full = strokesGainedMap(ctx, grid, from, before, 400)
+  const band = sgBand(ctx, from, 'D', 'full', aim)
+  const idx = (p: { x: number; y: number }) =>
+    Math.floor((p.y - grid.origin.y) / grid.cell) * grid.cols + Math.floor((p.x - grid.origin.x) / grid.cell)
+  const mid = (band.lo + band.hi) / 2
+
+  it('spans 0.6x to 1.15x of the carry-plus-roll, within 20 degrees (35 for the short game)', () => {
+    expect(band.hi / band.lo).toBeCloseTo(1.15 / 0.6, 6)
+    expect(band.half).toBeCloseTo(20 * Math.PI / 180, 6)
+    expect(sgBand(ctx, from, 'SW', 'pitch', { x: from.pos.x, y: from.pos.y + 40 }).half).toBeCloseTo(35 * Math.PI / 180, 6)
+  })
+
+  it('does not draw cells outside the band, and fades the edges', () => {
+    const view = sgDisplay(full, band)
+    const p = (d: number, deg = 0) => ({
+      x: from.pos.x + d * Math.sin(deg * Math.PI / 180), y: from.pos.y + d * Math.cos(deg * Math.PI / 180),
+    })
+    expect(view.sg[idx(p(mid))]).not.toBeNaN()
+    expect(view.alpha![idx(p(mid))]).toBe(1)
+    expect(view.sg[idx(p(band.lo * 0.5))]).toBeNaN() // short of the band
+    expect(view.sg[idx(p(band.hi * 1.2))]).toBeNaN() // past it
+    expect(view.sg[idx(p(mid, 40))]).toBeNaN() // off the aim line
+    expect(bandWeight(band, p(band.lo + 0.02 * (band.hi - band.lo)))).toBeLessThan(0.5)
+    expect(bandWeight(band, p(mid, 19.5))).toBeLessThan(0.5)
+    expect(bandWeight(band, p(mid))).toBe(1)
+  })
+
+  it('smooths ordinary cells over their valid neighbours and keeps the finish and penalty cells exact', () => {
+    const finish = { x: from.pos.x, y: from.pos.y + mid }
+    const noisy: SgMap = { ...full, sg: Float32Array.from(full.sg), hazard: Uint8Array.from(full.hazard) }
+    const fi = idx(finish)
+    noisy.sg[fi] = 0.9 // a spike
+    const neighbours = [-grid.cols - 1, -grid.cols, -grid.cols + 1, -1, 1, grid.cols - 1, grid.cols, grid.cols + 1]
+    const ni = fi + 1
+    noisy.hazard[fi - 1] = 1 // a penalty neighbour: left out of every average
+    const exact = sgDisplay(noisy, band, finish)
+    expect(exact.sg[fi]).toBe(noisy.sg[fi]) // the finish keeps the shot's number
+    const smooth = sgDisplay(noisy, band) // no finish: the spike is averaged away
+    const valid = [0, ...neighbours].map(o => fi + o).filter(j => !Number.isNaN(noisy.sg[j]) && !noisy.hazard[j])
+    expect(smooth.sg[fi]).toBeCloseTo(valid.reduce((a, j) => a + noisy.sg[j], 0) / valid.length, 5)
+    expect(smooth.sg[fi]).toBeLessThan(0.9)
+    // the neighbour's average includes the spike
+    expect(smooth.sg[ni]).toBeGreaterThan(noisy.sg[ni])
+    expect(smooth.sg[fi - 1]).toBe(noisy.sg[fi - 1]) // penalty cell keeps its value
+    expect(Object.is(smooth.hazard[fi - 1], 1)).toBe(true)
+  })
+
+  it('with no club, uses the club whose carry is nearest the distance to the pin', () => {
+    const d = dist(from.pos, ctx.hole.pin)
+    const b = sgBandToPin(ctx, from)
+    const nearest = ctx.bag.clubs.filter(c => c.id !== 'P').reduce((a, c) => (Math.abs(c.carry - d) < Math.abs(a.carry - d) ? c : a))
+    expect(b.hi).toBeCloseTo(sgBand(ctx, from, nearest.id, 'full', ctx.hole.pin).hi, 6)
   })
 })

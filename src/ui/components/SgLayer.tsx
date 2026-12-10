@@ -4,9 +4,12 @@ import { fmtSG, fmtSigned } from '../format'
 
 /** Colour steps on each side of zero; a cell within half a step of zero is left uncoloured. */
 const STEPS = 6
-/** Fill opacity of the weakest and the strongest step: flat and see-through, so the map reads underneath. */
-const OPACITY_MIN = 0.1
-const OPACITY_MAX = 0.5
+/** The strongest step's fill opacity; steps near zero are almost transparent, so the course reads through. */
+export const OPACITY_MAX = 0.4
+/** The band's edge fade is drawn in this many opacity levels, one path per (step, level). */
+const LEVELS = 4
+/** Blur of the coloured cells, in cells: softens the blocky edges without smearing the detail. */
+const BLUR_CELLS = 0.4
 
 const HAZARD_NAME = { water: 'Water', ob: 'OB' } as const
 
@@ -15,27 +18,29 @@ export function sgStep(sg: number): number {
   return Math.round((Math.max(-SG_CLAMP, Math.min(SG_CLAMP, sg)) / SG_CLAMP) * STEPS)
 }
 
-/** One path per colour step (an SVG element per cell would be thousands), in yards with y flipped. */
-function stepPaths(map: SgMap): { step: number; d: string }[] {
+/** One path per (colour step, fade level): an SVG element per cell would be thousands. Yards, y flipped. */
+function stepPaths(map: SgMap): { step: number; level: number; d: string }[] {
   const { cols, rows, cell, origin } = map
-  const byStep = new Map<number, string>()
-  let hazard = ''
+  const byKey = new Map<string, { step: number; level: number; d: string }>()
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const i = r * cols + c
-      const v = map.sg[i]
-      if (Number.isNaN(v)) continue
+      if (Number.isNaN(map.sg[i])) continue
+      const a = map.alpha ? map.alpha[i] : 1
+      if (a <= 0) continue
+      const step = map.hazard[i] ? 0 : sgStep(map.sg[i])
+      if (!map.hazard[i] && step === 0) continue
+      const level = Math.max(1, Math.ceil(a * LEVELS))
       const x = origin.x + c * cell
       const y = -(origin.y + (r + 1) * cell)
       const d = `M${x} ${y}h${cell}v${cell}h${-cell}z`
-      if (map.hazard[i]) { hazard += d; continue }
-      const k = sgStep(v)
-      if (k !== 0) byStep.set(k, (byStep.get(k) ?? '') + d)
+      const key = `${step}:${level}`
+      const e = byKey.get(key)
+      if (e) e.d += d
+      else byKey.set(key, { step, level, d })
     }
   }
-  const out = [...byStep].map(([step, d]) => ({ step, d }))
-  if (hazard) out.push({ step: 0, d: hazard })
-  return out
+  return [...byKey.values()]
 }
 
 type Props = { map: SgMap; unit: number }
@@ -47,20 +52,26 @@ type Props = { map: SgMap; unit: number }
 export const SgLayer = memo(function SgLayer({ map, unit }: Props) {
   const paths = useMemo(() => stepPaths(map), [map])
   return (
-    <g className="sg-overlay" pointerEvents="none" shapeRendering="crispEdges">
+    <g className="sg-overlay" pointerEvents="none">
       <defs>
+        <filter id="sg-soften" x="-5%" y="-5%" width="110%" height="110%">
+          <feGaussianBlur stdDeviation={BLUR_CELLS * map.cell} />
+        </filter>
         <pattern id="pat-sg-hazard" patternUnits="userSpaceOnUse" width="3" height="3" patternTransform="rotate(45)">
           <rect width="3" height="3" fill="var(--sg-hazard)" fillOpacity={0.3} />
           <rect width="1" height="3" fill="var(--sg-hazard)" fillOpacity={0.55} />
         </pattern>
       </defs>
-      {paths.map(({ step, d }) => step === 0
-        ? <path key="hazard" className="sg-hazard" d={d} fill="url(#pat-sg-hazard)" />
-        : (
-          <path key={step} className={step > 0 ? 'sg-gain' : 'sg-loss'} d={d}
+      <g filter="url(#sg-soften)">
+        {paths.filter(p => p.step !== 0).map(({ step, level, d }) => (
+          <path key={`${step}:${level}`} className={step > 0 ? 'sg-gain' : 'sg-loss'} d={d}
             fill={step > 0 ? 'var(--sg-gain)' : 'var(--sg-loss)'}
-            fillOpacity={OPACITY_MIN + (OPACITY_MAX - OPACITY_MIN) * (Math.abs(step) / STEPS)} />
+            fillOpacity={OPACITY_MAX * (Math.abs(step) / STEPS) * (level / LEVELS)} />
         ))}
+      </g>
+      {paths.filter(p => p.step === 0).map(({ level, d }) => (
+        <path key={`hazard:${level}`} className="sg-hazard" d={d} fill="url(#pat-sg-hazard)" opacity={level / LEVELS} />
+      ))}
       {map.labels.map((l, i) => (
         <text key={i} className="sg-hazard-label" x={l.at.x} y={-l.at.y} textAnchor="middle"
           fontSize={3.2 * unit} fill="var(--ink)" stroke="var(--paper)" strokeWidth={0.8 * unit} paintOrder="stroke">

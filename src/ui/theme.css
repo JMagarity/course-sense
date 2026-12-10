@@ -101,7 +101,9 @@ input[type='text'], input[type='number'] {
 .holemap .flight { stroke-dasharray: 1; stroke-dashoffset: 1; animation: fly 1.1s ease-out forwards; }
 @keyframes fly { to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .holemap .flight { animation: none; stroke-dashoffset: 0; } }
-.shot-info { display: grid; grid-template-columns: repeat(5, auto); justify-content: space-between; gap: 0.5rem; }
+.shot-info { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.6rem 0.5rem; }
+/* One row where the panel is full width (a tablet or narrow window); two even rows of three in the 22rem sidebar and on a phone. */
+@media (min-width: 600px) and (max-width: 899px) { .shot-info { grid-template-columns: repeat(6, auto); justify-content: space-between; gap: 0.35rem; } }
 .info-cell { display: flex; flex-direction: column; gap: 0.15rem; }
 .info-value { font-family: var(--font-display); font-size: 1.15rem; }
 .clubs, .swings { display: flex; flex-wrap: wrap; gap: 0.4rem; }

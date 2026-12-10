@@ -1,11 +1,20 @@
 // Strokes gained by finishing in each spot of a hole, from the expected-strokes grid the engine
 // already builds. Pure: the UI calls it with the grid the worker sent; nothing is simulated here.
-import type { BallState, ClubId, Hole, Surface, Vec2 } from './types'
+import type { BallState, ClubId, Hole, Surface, Swing, Vec2 } from './types'
 import type { SimContext } from './shot'
-import { resolveRest } from './shot'
+import { carryForLie, resolveRest } from './shot'
 import { dist, pointInPolygon } from './geometry'
 import { valueAt, type ValueGrid } from './valueGrid'
-import { nominalTotal } from './options'
+import { nominalCarry, nominalTotal } from './options'
+
+/** The band of plausible finishes: distance from the start as a fraction of the swing's carry-plus-roll. */
+export const SG_BAND_LO = 0.6
+export const SG_BAND_HI = 1.15
+/** Half-width of the band either side of the aim line (full swings, then chip / pitch / lob), radians. */
+export const SG_BAND_HALF = (20 * Math.PI) / 180
+export const SG_BAND_HALF_SHORT = (35 * Math.PI) / 180
+/** The outer share of the band's edges over which the colour fades out. */
+export const SG_BAND_FADE = 0.15
 
 /** Colours stop here: anything past it is plainly great or plainly costly. */
 export const SG_CLAMP = 0.5
@@ -36,6 +45,8 @@ export type SgMap = {
   hazard: Uint8Array
   /** One cost label per water / OB area that has cells in reach: where to put it and the mean cost. */
   labels: { kind: HazardKind; at: Vec2; sg: number }[]
+  /** Display only: 0..1 opacity weight per cell (band membership and edge fade). Absent = 1 everywhere. */
+  alpha?: Float32Array
 }
 
 /** Longest reach (carry + roll, yd) of `club`, or of the longest club in the bag, plus a margin. */
@@ -43,7 +54,7 @@ export function sgReach(ctx: SimContext, club?: ClubId): number {
   const clubs = ctx.bag.clubs.filter(c => c.id !== 'P')
   const pool = club ? clubs.filter(c => c.id === club) : clubs
   const longest = Math.max(0, ...(pool.length ? pool : clubs).map(c => nominalTotal(c, 'full')))
-  return longest * 1.1 + SG_REACH_MARGIN
+  return longest * SG_BAND_HI + SG_REACH_MARGIN
 }
 
 const KIND: Partial<Record<Surface, HazardKind>> = { water: 'water', ob: 'ob' }
@@ -98,4 +109,82 @@ function areaIndex(hole: Hole, kind: HazardKind, p: Vec2): number {
     if (KIND[a.surface] === kind && pointInPolygon(p, a.points)) return i
   }
   return -1 - (kind === 'water' ? 0 : 1)
+}
+
+/** Where one swing could plausibly finish: a wedge of distances and bearings around the aim line. */
+export type SgBand = { from: Vec2; dir: number; lo: number; hi: number; half: number }
+
+/** The band for `club` and `swing` played from `from` toward `aim` (carry-plus-roll taken for the lie). */
+export function sgBand(ctx: SimContext, from: BallState, club: ClubId, swing: Swing, aim: Vec2): SgBand {
+  const spec = ctx.bag.clubs.find(c => c.id === club) ?? ctx.bag.clubs[0]
+  const short = swing === 'chip' || swing === 'pitch' || swing === 'lob'
+  const carry = carryForLie(spec, swing, from.surface, dist(from.pos, aim))
+  const base = nominalCarry(spec, swing)
+  const total = short || base <= 0 ? carry : nominalTotal(spec, swing) * (carry / base)
+  return {
+    from: from.pos, dir: Math.atan2(aim.y - from.pos.y, aim.x - from.pos.x),
+    lo: SG_BAND_LO * total, hi: SG_BAND_HI * total, half: short ? SG_BAND_HALF_SHORT : SG_BAND_HALF,
+  }
+}
+
+/** With no club chosen: the band of the club whose carry is nearest the distance to the pin, aimed at the pin. */
+export function sgBandToPin(ctx: SimContext, from: BallState): SgBand {
+  const d = dist(from.pos, ctx.hole.pin)
+  const clubs = ctx.bag.clubs.filter(c => c.id !== 'P')
+  let best = clubs[0]
+  for (const c of clubs) if (Math.abs(c.carry - d) < Math.abs(best.carry - d)) best = c
+  return sgBand(ctx, from, best.id, 'full', ctx.hole.pin)
+}
+
+/** Opacity weight (0..1) of a point for a band: 0 outside, ramping up over the outer 15% of each edge. */
+export function bandWeight(band: SgBand, p: Vec2): number {
+  const d = dist(p, band.from)
+  let a = Math.atan2(p.y - band.from.y, p.x - band.from.x) - band.dir
+  a = Math.abs(Math.atan2(Math.sin(a), Math.cos(a)))
+  const fd = Math.min(d - band.lo, band.hi - d) / (SG_BAND_FADE * (band.hi - band.lo))
+  const fa = (band.half - a) / (SG_BAND_FADE * band.half)
+  return Math.max(0, Math.min(1, fd, fa))
+}
+
+/**
+ * The map as drawn: only the band is kept (the rest is NaN, so not drawn) with a per-cell opacity that
+ * fades at the band's edges, and each ordinary cell shows the average of itself and its valid neighbours
+ * (NaN and penalty cells left out) to smooth the cell-to-cell noise. Penalty cells keep their own value and
+ * so does the finish cell, which carries the shot's exact number. Display only: the values underneath are
+ * unchanged.
+ */
+export function sgDisplay(map: SgMap, band: SgBand, finish?: Vec2): SgMap {
+  const { cols, rows, cell, origin } = map
+  const sg = new Float32Array(cols * rows).fill(NaN)
+  const alpha = new Float32Array(cols * rows)
+  const fi = finish
+    ? Math.floor((finish.y - origin.y) / cell) * cols + Math.floor((finish.x - origin.x) / cell)
+    : -1
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i = r * cols + c
+      const v = map.sg[i]
+      if (Number.isNaN(v)) continue
+      const a = bandWeight(band, { x: origin.x + (c + 0.5) * cell, y: origin.y + (r + 0.5) * cell })
+      if (a <= 0) continue
+      alpha[i] = a
+      if (map.hazard[i] || i === fi) { sg[i] = v; continue }
+      let sum = 0, n = 0
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          const rr = r + dr, cc = c + dc
+          if (rr < 0 || rr >= rows || cc < 0 || cc >= cols) continue
+          const j = rr * cols + cc
+          if (Number.isNaN(map.sg[j]) || map.hazard[j]) continue
+          sum += map.sg[j]; n++
+        }
+      }
+      sg[i] = sum / n
+    }
+  }
+  const labels = map.labels.filter(l => {
+    const j = Math.floor((l.at.y - origin.y) / cell) * cols + Math.floor((l.at.x - origin.x) / cell)
+    return alpha[j] > 0
+  })
+  return { ...map, sg, alpha, labels }
 }
