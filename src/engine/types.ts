@@ -34,6 +34,10 @@ export type Swing = 'full' | '3/4' | '1/2' | 'punch' | 'chip' | 'pitch' | 'lob'
 
 export type ShotInput = { club: ClubId; swing: Swing; aim: Vec2 }
 
-export type BallState = { pos: Vec2; surface: Surface }
+/** How a ball sits in the rough: up (near full distance, now and then a flyer), average, or down. */
+export type RoughLie = 'up' | 'average' | 'down'
+
+/** `lie` is set for a ball that came to rest in the rough; absent elsewhere and on older saves (average). */
+export type BallState = { pos: Vec2; surface: Surface; lie?: RoughLie }
 
 export type Mode = 'real' | 'learning'

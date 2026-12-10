@@ -1,4 +1,4 @@
-import type { BallState, ClubId, Hole, ShotInput, Surface, Swing, Vec2 } from './types'
+import type { BallState, ClubId, Hole, ShotInput, Surface, Swing, Vec2, RoughLie } from './types'
 import type { BagModel, ClubSpec } from './player'
 import type { Rng } from './rng'
 import { bearing, dist, firstCrossing, lineBlocked, pointInPolygon, project, surfaceAt } from './geometry'
@@ -57,10 +57,35 @@ const SHORT_GAME_RADIUS = 50
 
 type Lie = { dist: number; distSd: number; latSd: number; mishit: number }
 
-function lieFor(surface: Surface, club: ClubId): Lie {
+/**
+ * The rough's lies: sitting up plays close to full (wider distance spread: flyers), sitting down costs
+ * distance and mishits more. Shares ROUGH_LIE_ODDS average to about the old flat 0.95, so the hole
+ * values (built from the average lie) and calibration hold.
+ */
+const ROUGH_LIES: Record<RoughLie, Lie> = {
+  up: { dist: 1, distSd: 2.2, latSd: 1.6, mishit: 1 },
+  average: { dist: 0.95, distSd: 1.8, latSd: 1.6, mishit: 1 },
+  down: { dist: 0.85, distSd: 2, latSd: 1.8, mishit: 1.5 },
+}
+/** Chance of each rough lie: 30% up, 50% average, 20% down. */
+export const ROUGH_LIE_ODDS: Record<RoughLie, number> = { up: 0.3, average: 0.5, down: 0.2 }
+
+/**
+ * The lie of a ball at rest in the rough at `pos`: a fixed hash of the spot, not a random draw, so
+ * simulateShot's rng stream is unchanged and a spot always sits the same way.
+ */
+export function roughLieAt(pos: Vec2): RoughLie {
+  let h = Math.imul(Math.round(pos.x * 1000) | 0, 0x9e3779b1) ^ Math.imul(Math.round(pos.y * 1000) | 0, 0x85ebca77)
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d)
+  h = Math.imul(h ^ (h >>> 12), 0x297a2d39)
+  const u = ((h ^ (h >>> 15)) >>> 0) / 2 ** 32
+  return u < ROUGH_LIE_ODDS.up ? 'up' : u < ROUGH_LIE_ODDS.up + ROUGH_LIE_ODDS.average ? 'average' : 'down'
+}
+
+function lieFor(surface: Surface, club: ClubId, rough: RoughLie = 'average'): Lie {
   switch (surface) {
     case 'rough':
-      return { dist: 0.95, distSd: 1.8, latSd: 1.6, mishit: 1 }
+      return ROUGH_LIES[rough]
     case 'deep_rough':
     case 'trees':
       return LONG_CLUBS.includes(club)
@@ -74,8 +99,8 @@ function lieFor(surface: Surface, club: ClubId): Lie {
 }
 
 /** Distance multiplier (1 = no loss) the lie imposes on a full swing with this club. */
-export function lieDistance(surface: Surface, club: ClubId): number {
-  return lieFor(surface, club).dist
+export function lieDistance(surface: Surface, club: ClubId, rough?: RoughLie): number {
+  return lieFor(surface, club, rough).dist
 }
 
 /** Share of the club's roll that happens on the landing surface (full swings). */
@@ -107,10 +132,10 @@ function findClub(bag: BagModel, id: ClubId): ClubSpec | undefined {
  * Expected carry in yards of a swing from a lie. Short-game swings use the distance to the aim
  * (`aimDist`) clamped to their range; every other swing ignores the aim's distance.
  */
-export function carryForLie(club: ClubSpec, swing: Swing, surface: Surface, aimDist = 0): number {
+export function carryForLie(club: ClubSpec, swing: Swing, surface: Surface, aimDist = 0, rough?: RoughLie): number {
   const short = SHORT_RANGE[swing]
   if (short) return clamp(aimDist, short[0], short[1])
-  const lie = lieFor(surface, club.id)
+  const lie = lieFor(surface, club.id, rough)
   if (swing === 'punch') return clamp(club.carry * PUNCH_CARRY_FRACTION * lie.dist, ...PUNCH_CARRY_RANGE)
   return club.carry * (SWING_FRACTION[swing] ?? 1) * lie.dist
 }
@@ -152,7 +177,7 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
   if (!club || shot.club === 'P') throw new Error(`simulateShot: club ${shot.club} is not available for a shot`)
 
   const events: ShotEvent[] = []
-  const lie = lieFor(from.surface, shot.club)
+  const lie = lieFor(from.surface, shot.club, from.lie)
   const aimBearing = bearing(from.pos, shot.aim)
   const isShortGame = shot.swing in SHORT_RANGE
   const isPunch = shot.swing === 'punch'
@@ -287,8 +312,8 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
 export function resolveRest(hole: Hole, from: BallState, rest: Vec2): { end: BallState; penalty: number; event?: 'water' | 'ob' } {
   const surface = surfaceAt(hole, rest)
   if (surface === 'water') return { end: waterDrop(hole, from.pos, rest), penalty: 1, event: 'water' }
-  if (surface === 'ob') return { end: { pos: from.pos, surface: from.surface }, penalty: 1, event: 'ob' }
-  return { end: { pos: rest, surface }, penalty: 0 }
+  if (surface === 'ob') return { end: { ...from }, penalty: 1, event: 'ob' }
+  return { end: surface === 'rough' ? { pos: rest, surface, lie: roughLieAt(rest) } : { pos: rest, surface }, penalty: 0 }
 }
 
 /**

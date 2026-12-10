@@ -356,3 +356,55 @@ describe('carryForLie', () => {
     expect(carryForLie(pw, 'pitch', 'fairway', 2)).toBe(15)
   })
 })
+
+describe('rough lies', () => {
+  it('a spot always sits the same way, and lies come up about 30% up, 50% average, 20% down', async () => {
+    const { roughLieAt } = await import('./shot')
+    expect(roughLieAt({ x: 12.3, y: 210.7 })).toBe(roughLieAt({ x: 12.3, y: 210.7 }))
+    const n = { up: 0, average: 0, down: 0 }
+    for (let i = 0; i < 6000; i++) n[roughLieAt({ x: (i % 97) * 1.37 - 60, y: Math.floor(i / 97) * 3.11 })]++
+    expect(n.up / 6000).toBeGreaterThan(0.26); expect(n.up / 6000).toBeLessThan(0.34)
+    expect(n.average / 6000).toBeGreaterThan(0.46); expect(n.average / 6000).toBeLessThan(0.54)
+    expect(n.down / 6000).toBeGreaterThan(0.17); expect(n.down / 6000).toBeLessThan(0.23)
+  })
+
+  it('carries: up full, average 95%, down 85%; no lie (older saves) plays as average', async () => {
+    const { lieDistance } = await import('./shot')
+    expect(lieDistance('rough', '7i', 'up')).toBe(1)
+    expect(lieDistance('rough', '7i', 'average')).toBe(0.95)
+    expect(lieDistance('rough', '7i', 'down')).toBe(0.85)
+    expect(lieDistance('rough', '7i')).toBe(0.95)
+    expect(lieDistance('fairway', '7i', 'down')).toBe(1)
+  })
+
+  it('a ball that stops in the rough gets the lie of its spot; on other surfaces none', async () => {
+    const { resolveRest, roughLieAt } = await import('./shot')
+    const { openFairwayHole: h } = await import('../course/fixtures')
+    const from: BallState = { pos: h.tee, surface: 'tee' }
+    let rough: Vec2 | null = null, fair: Vec2 | null = null
+    for (let x = -80; x <= 80 && (!rough || !fair); x += 2) {
+      const p = { x: h.tee.x + x, y: h.tee.y + 200 }
+      if (!rough && surfaceAt(h, p) === 'rough') rough = p
+      if (!fair && surfaceAt(h, p) === 'fairway') fair = p
+    }
+    expect(rough && fair).toBeTruthy()
+    expect(resolveRest(h, from, rough!).end).toEqual({ pos: rough, surface: 'rough', lie: roughLieAt(rough!) })
+    expect(resolveRest(h, from, fair!).end.lie).toBeUndefined()
+  })
+
+  it('from a lie sitting down the same shot goes shorter on average than from one sitting up', () => {
+    const { openFairwayHole: h } = { openFairwayHole: hole0() }
+    const ctx: SimContext = { hole: h, bag: buildBag({ handicap: 10, carryOverrides: {}, inBag: ['D', '7i', 'PW', 'P'], mode: 'real' }), pressure: 1 }
+    const pos = { x: h.tee.x + 40, y: h.tee.y + 150 }
+    const shot: ShotInput = { club: '7i', swing: 'full', aim: h.pin }
+    const mean = (lie: 'up' | 'down') => {
+      let s = 0
+      for (let i = 0; i < 300; i++) s += dist(pos, simulateShot(ctx, { pos, surface: 'rough', lie }, shot, makeRng(i)).carryPoint)
+      return s / 300
+    }
+    expect(mean('up') - mean('down')).toBeGreaterThan(10)
+  })
+})
+
+import { openFairwayHole as fixtureOpenFairway } from '../course/fixtures'
+function hole0(): Hole { return fixtureOpenFairway }

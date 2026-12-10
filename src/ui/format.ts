@@ -1,7 +1,7 @@
 import { dist, lineBlocked, pointInPolygon, surfaceAt } from '../engine/geometry'
 import { lieDistance } from '../engine/shot'
 import type { OptionEval } from '../engine/evaluate'
-import type { ClubId, Hole, ShotInput, Surface, Swing, Vec2 } from '../engine/types'
+import type { ClubId, Hole, ShotInput, Surface, Swing, Vec2, RoughLie } from '../engine/types'
 import { SURFACE_LABEL } from './components/ShotInfo'
 
 export const CLUB_NAME: Record<ClubId, string> = {
@@ -169,11 +169,17 @@ export function mergeRows(rows: OptionEval[], hole: Hole, from?: Vec2): { label:
   })
 }
 
-/** What the ball's lie costs a full swing: "Rough · ~95% distance". Null where the lie is clean. */
-export function liePowerText(surface: Surface, club: ClubId): string | null {
-  const d = lieDistance(surface, club)
-  if (d >= 1) return null
-  return `${SURFACE_LABEL[surface]} · ~${Math.round(d * 100)}% distance`
+const ROUGH_LIE_LABEL: Record<RoughLie, string> = { up: 'sitting up', average: 'average lie', down: 'sitting down' }
+
+/**
+ * What the ball's lie costs a full swing: "Rough, sitting down · ~85% distance" (a ball in the rough
+ * always says how it sits). Null where the lie is clean.
+ */
+export function liePowerText(surface: Surface, club: ClubId, rough?: RoughLie): string | null {
+  const d = lieDistance(surface, club, rough)
+  const how = surface === 'rough' && rough ? `, ${ROUGH_LIE_LABEL[rough]}` : ''
+  if (d >= 1 && !how) return null
+  return `${SURFACE_LABEL[surface]}${how} · ~${Math.round(d * 100)}% distance`
 }
 
 /** Strokes gained to two decimals with a sign and a real minus: "+0.15", "−0.30", "0.00". */

@@ -118,7 +118,7 @@ export type SgBand = { from: Vec2; dir: number; lo: number; hi: number; half: nu
 export function sgBand(ctx: SimContext, from: BallState, club: ClubId, swing: Swing, aim: Vec2): SgBand {
   const spec = ctx.bag.clubs.find(c => c.id === club) ?? ctx.bag.clubs[0]
   const short = swing === 'chip' || swing === 'pitch' || swing === 'lob'
-  const carry = carryForLie(spec, swing, from.surface, dist(from.pos, aim))
+  const carry = carryForLie(spec, swing, from.surface, dist(from.pos, aim), from.lie)
   const base = nominalCarry(spec, swing)
   const total = short || base <= 0 ? carry : nominalTotal(spec, swing) * (carry / base)
   return {

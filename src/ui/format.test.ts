@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeShot, describeShots, fmt1, fmtExecution, fmtSigned, pct } from './format'
+import { describeShot, describeShots, fmt1, fmtExecution, fmtSigned, liePowerText, pct } from './format'
 import { DEEP_ROUGH_TREES_BALL, deepRoughTreesHole, OPEN_FAIRWAY_BALL, openFairwayHole as hole } from '../course/fixtures'
 import { buildValueGrid } from '../engine/valueGrid'
 import { buildBag } from '../engine/player'
@@ -95,5 +95,14 @@ describe('number formats', () => {
     expect(fmtExecution(0.4)).toBe('Execution: +0.4 (better than expected)')
     expect(fmtExecution(-0.6)).toBe('Execution: −0.6 (worse than expected)')
     expect(pct(0.1234)).toBe('12%')
+  })
+})
+
+describe('liePowerText', () => {
+  it('says how a ball sits in the rough and what it costs; nothing for a clean lie', () => {
+    expect(liePowerText('rough', '7i', 'down')).toBe('Rough, sitting down · ~85% distance')
+    expect(liePowerText('rough', '7i', 'up')).toBe('Rough, sitting up · ~100% distance')
+    expect(liePowerText('rough', '7i')).toBe('Rough · ~95% distance')
+    expect(liePowerText('fairway', '7i')).toBeNull()
   })
 })

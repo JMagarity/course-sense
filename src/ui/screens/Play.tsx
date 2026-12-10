@@ -205,7 +205,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
       if (c.id === 'P') return []
       const swings = allowedSwings(ctx, ball, c.id)
       return swings.length ? [{
-        club: c.id, swings, carryForLie: carryForLie(c, 'full', ball.surface),
+        club: c.id, swings, carryForLie: carryForLie(c, 'full', ball.surface, 0, ball.lie),
       }] : []
     })
   }, [ctx, ball])
@@ -288,7 +288,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
   const shortSwing = sel?.swing === 'chip' || sel?.swing === 'pitch' || sel?.swing === 'lob'
   // The ring is the swing's raw carry from this lie. Wind is left out: reading it is the player's call.
   const ring = sel && selClub
-    ? carryForLie(selClub, sel.swing, ball.surface, aim ? dist(ball.pos, aim) : 0)
+    ? carryForLie(selClub, sel.swing, ball.surface, aim ? dist(ball.pos, aim) : 0, ball.lie)
     : undefined
 
   function onAim3dUnsupported() {
@@ -426,7 +426,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
       </div>
       <div className="play-panel stack">
         <ShotInfo par={hole.par} hole={hole.number} lie={ball.surface} toPin={toPin} stroke={round.holeStrokes + 1}
-          liePower={liePowerText(ball.surface, sel?.club ?? 'D')}
+          liePower={liePowerText(ball.surface, sel?.club ?? 'D', ball.lie)}
           toMark={aim ? dist(ball.pos, aim) : undefined} />
         <hr />
         {cameraNote && <p className="muted camera-note" role="status">{cameraNote}</p>}
