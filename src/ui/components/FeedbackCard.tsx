@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { ShotGrade } from '../../engine/evaluate'
 import type { Hole, Vec2 } from '../../engine/types'
 import { BEST_PLAY_COST } from '../../engine/round'
-import { describeShots, fmt1, fmtExecution, mergeRows, pct } from '../format'
+import { describeShots, fmt1, fmtExecution, fmtSG, mergeRows, pct } from '../format'
 
 type Props = { grade: ShotGrade; hole: Hole; from?: Vec2 }
 
@@ -19,6 +19,7 @@ export function FeedbackCard({ grade, hole, from }: Props) {
   return (
     <div className="feedback">
       <p className="feedback-line">{line}</p>
+      <p className="feedback-sg">Strokes gained: {fmtSG(grade.execution)}</p>
       <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(o => !o)}>
         {open ? 'Hide details' : 'Details'}
       </button>

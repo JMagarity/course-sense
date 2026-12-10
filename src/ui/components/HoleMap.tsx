@@ -1,5 +1,7 @@
 import type { BallState, Hole, Surface, Vec2 } from '../../engine/types'
 import { dist, firstCrossing } from '../../engine/geometry'
+import type { SgMap } from '../../engine/strokesGained'
+import { SgFinish, SgLayer } from './SgLayer'
 
 /** SVG space is yards with y flipped, so downrange (+y) points up the screen. */
 export type ViewBox = { minX: number; minY: number; w: number; h: number }
@@ -68,11 +70,16 @@ type Props = {
   carry?: number
   /** Static review overlay: the aim line actually played and the best play's aim line. */
   snapshot?: { chosen: Vec2; best: Vec2 }
+  /**
+   * Strokes-gained colouring over the hole. `from` is where the coloured shot was played (kept in frame);
+   * `finish` marks where it ended with its own result.
+   */
+  sg?: { map: SgMap; from?: Vec2; finish?: { pos: Vec2; sg: number } }
 }
 
-export function HoleMap({ hole, ball, aim, onAim, flight, carry, snapshot }: Props) {
+export function HoleMap({ hole, ball, aim, onAim, flight, carry, snapshot, sg }: Props) {
   // The frame ignores the aim so the map does not jump under a dragging finger.
-  const vb = frame(ball.pos, hole.pin, null, snapshot ? [snapshot.chosen, snapshot.best] : [])
+  const vb = frame(ball.pos, hole.pin, null, [...(snapshot ? [snapshot.chosen, snapshot.best] : []), ...(sg?.from ? [sg.from] : [])])
   const sv = (p: Vec2) => `${p.x},${-p.y}`
   const unit = vb.w / 100 // sizes scale with the framed span
 
@@ -122,6 +129,7 @@ export function HoleMap({ hole, ball, aim, onAim, flight, carry, snapshot }: Pro
       {hole.areas.map((a, i) => (
         <polygon key={i} points={a.points.map(sv).join(' ')} fill={PATTERN[a.surface] ?? FILL[a.surface]} />
       ))}
+      {sg && <SgLayer map={sg.map} unit={unit} />}
       {carry !== undefined && carry > 0 && (
         <circle className="carry-ring" cx={ball.pos.x} cy={-ball.pos.y} r={carry}
           fill="none" stroke="var(--ink)" strokeWidth={0.5 * unit} strokeOpacity={0.55} />
@@ -162,6 +170,7 @@ export function HoleMap({ hole, ball, aim, onAim, flight, carry, snapshot }: Pro
           rx={2.2 * unit} ry={1.1 * unit} fill="var(--ink)" fillOpacity={0.3} />
         <circle className="ball" cx={ball.pos.x} cy={-ball.pos.y} r={1.8 * unit} fill="#fff" stroke="var(--ink)" strokeWidth={0.5 * unit} />
       </g>
+      {sg?.finish && <SgFinish pos={sg.finish.pos} sg={sg.finish.sg} unit={unit} />}
     </svg>
   )
 }

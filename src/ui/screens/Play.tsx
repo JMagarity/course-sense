@@ -7,12 +7,15 @@ import { buildBag } from '../../engine/player'
 import { acknowledgeHole, applyShot, MAX_HOLE_STROKES, roundWind, type RoundState, type ShotRecord } from '../../engine/round'
 import type { Wind } from '../../engine/wind'
 import { allowedSwings, carryForLie, type SimContext } from '../../engine/shot'
+import { sgReach, strokesGainedMap } from '../../engine/strokesGained'
+import { valueAt, type ValueGrid } from '../../engine/valueGrid'
 import type { Hole, ShotInput, Surface, Vec2 } from '../../engine/types'
 import type { ShotViewerProps, UnsupportedReason } from '../../scene3d/ShotViewer'
 import { loadActiveRound, loadSettings, saveActiveRound } from '../../storage'
 import type { EngineClient } from '../../worker/engineClient'
 import { ClubPicker, type ClubChoice, type ClubOption } from '../components/ClubPicker'
 import { HoleMap } from '../components/HoleMap'
+import { SgLegend } from '../components/SgLayer'
 import { FeedbackCard } from '../components/FeedbackCard'
 import { HoleReview } from '../components/HoleReview'
 import { HoleResultCard } from '../components/HoleResultCard'
@@ -22,7 +25,8 @@ import { liePowerText } from '../format'
 import { Scorecard } from './Scorecard'
 import { recordFinishedRound, Summary } from './Summary'
 
-export type PlayClient = Pick<EngineClient, 'init' | 'loadHole' | 'hit'>
+/** `loadHole` may resolve with the hole's value grid (for the strokes-gained map); without one there is no map. */
+export type PlayClient = Pick<EngineClient, 'init' | 'hit'> & { loadHole: (i: number) => Promise<ValueGrid | void> }
 
 /** Slot for the decision feedback. `hold` is true while the card is being held back for the end of the hole. */
 export type FeedbackSlotProps = { record: ShotRecord; round: RoundState; hold: boolean }
@@ -112,6 +116,8 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
   const [flight, setFlight] = useState<Vec2[] | undefined>(undefined)
   const [attempt, setAttempt] = useState(0)
   const [showCard, setShowCard] = useState(false)
+  /** The grid of the hole being played, as the worker sent it with holeReady. */
+  const [holeGrid, setHoleGrid] = useState<{ holeIndex: number; grid: ValueGrid } | null>(null)
   const settings = useMemo(() => loadSettings(), [])
   const hold = settings.holdFeedback
   const [cameraOn, setCameraOn] = useState(() => settings.shotCamera && !cameraUnavailable)
@@ -142,6 +148,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
     const init = (initRef.current ??= client.init(course, profile, seed, round?.wind ?? false))
     init
       .then(() => client.loadHole(holeIndex))
+      .then(g => { if (!cancelled && g) setHoleGrid({ holeIndex, grid: g }) })
       .then(() => { if (!cancelled) setLoading(false) })
       .catch((e: unknown) => {
         initRef.current = null
@@ -183,6 +190,20 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
       }] : []
     })
   }, [ctx, ball, aimBearing, wind])
+
+  // Strokes-gained colouring. After a shot: the cells that shot could have reached, against the expected
+  // strokes it was graded from (the same baseline as its own "Strokes gained"). Before a shot (a setting):
+  // from the ball's spot with the longest club. Each is worked out once per shot or position, not per aim move.
+  const gridNow = holeGrid && holeGrid.holeIndex === holeIndex ? holeGrid.grid : null
+  const sgAfter = useMemo(() => {
+    if (!ctx || !gridNow || !last || last.hole !== holeIndex || hold) return null
+    const map = strokesGainedMap(ctx, gridNow, last.from, last.grade.chosen.value, sgReach(ctx, last.shot.club))
+    return { map, from: last.from.pos, finish: { pos: last.result.end.pos, sg: last.grade.execution } }
+  }, [ctx, gridNow, last, holeIndex, hold])
+  const sgBefore = useMemo(() => {
+    if (!settings.sgMapBefore || !ctx || !gridNow || !ball) return null
+    return { map: strokesGainedMap(ctx, gridNow, ball, valueAt(gridNow, ctx, ball), sgReach(ctx)) }
+  }, [settings.sgMapBefore, ctx, gridNow, ball])
 
   if (!round || !ctx || !ball) {
     return (
@@ -324,6 +345,8 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
   }
 
   const playing = camera !== null
+  // Never over the camera or the 2D flight; with the setting on, starting to aim switches to the before-shot map.
+  const sgView = flight ? null : settings.sgMapBefore && (aim !== null || choice !== null || !sgAfter) ? sgBefore : sgAfter
 
   return (
     <section className="play">
@@ -338,7 +361,8 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
           </div>
         ) : (
           <>
-            <HoleMap hole={hole} ball={ball} aim={aim} onAim={setAim} flight={flight} carry={ring} />
+            <HoleMap hole={hole} ball={ball} aim={aim} onAim={setAim} flight={flight} carry={ring} sg={sgView ?? undefined} />
+            {sgView && <SgLegend />}
             {round.wind && <WindIndicator wind={wind} holeUp={0} />}
           </>
         )}

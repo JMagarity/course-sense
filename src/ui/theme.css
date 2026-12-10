@@ -30,6 +30,11 @@
   --t-rough-dot: #4b6636;
   --t-fairway-stripe: #bad491;
 
+  /* strokes-gained map: a calm green for gains, a muted brick for losses, slate hatch for water and OB */
+  --sg-gain: #1c6e48;
+  --sg-loss: #b0532c;
+  --sg-hazard: #33434d;
+
   --font-display: 'Source Serif 4', Georgia, 'Times New Roman', serif;
   --font-ui: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --touch: 44px;
@@ -145,3 +150,9 @@ button.worst { width: 100%; text-align: left; border: 0; border-radius: 0; paddi
 @media (max-width: 700px) {
   .shot-camera-overlay { position: fixed; inset: 0; z-index: 50; height: auto; background: var(--paper-deep); }
 }
+
+/* strokes-gained map */
+.feedback-sg { margin: 0 0 0.25rem; font-variant-numeric: tabular-nums; }
+.sg-legend { position: absolute; left: 0.5rem; bottom: 0.5rem; padding: 0.25rem 0.5rem 0.3rem; background: var(--paper); border: 1px solid var(--rule); font-size: 0.72rem; color: var(--ink-soft); pointer-events: none; }
+.sg-legend-bar { height: 0.45rem; margin-bottom: 0.2rem; border: 1px solid var(--rule); background: linear-gradient(90deg, var(--sg-loss), transparent 50%, var(--sg-gain)); }
+.sg-legend-scale { display: flex; justify-content: space-between; gap: 0.9rem; font-variant-numeric: tabular-nums; }

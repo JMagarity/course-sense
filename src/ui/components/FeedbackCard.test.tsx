@@ -25,6 +25,15 @@ describe('FeedbackCard', () => {
     )).toBeTruthy()
   })
 
+  it('adds a Strokes gained line, signed with two decimals', () => {
+    const { rerender } = render(<FeedbackCard grade={grade({ execution: 0.153 })} {...props} />)
+    expect(screen.getByText('Strokes gained: +0.15')).toBeTruthy()
+    rerender(<FeedbackCard grade={grade({ execution: -0.6 })} {...props} />)
+    expect(screen.getByText('Strokes gained: −0.60')).toBeTruthy()
+    rerender(<FeedbackCard grade={grade({ execution: 0.001 })} {...props} />)
+    expect(screen.getByText('Strokes gained: 0.00')).toBeTruthy()
+  })
+
   it('says Best play when the cost is under 0.05', () => {
     render(<FeedbackCard grade={grade({ chosen: punch, decisionCost: 0.02 })} {...props} />)
     expect(screen.getByText('Best play: Punch out to the fairway, 4.6 expected strokes to finish')).toBeTruthy()

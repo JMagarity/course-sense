@@ -7,11 +7,12 @@ import { HoleMap, screenToYards } from '../components/HoleMap'
 import { loadCourse } from '../../course/course'
 import { applyShot, newRound, roundWind, type RoundState, type ShotRecord } from '../../engine/round'
 import { windSpeed } from '../../engine/wind'
-import { loadActiveRound, loadHistory, saveActiveRound, saveSettings } from '../../storage'
+import { defaultSettings, loadActiveRound, loadHistory, saveActiveRound, saveSettings } from '../../storage'
 import type { HitOutcome } from '../../worker/engineClient'
 import type { ShotResult } from '../../engine/shot'
 import type { PlayerProfile } from '../../engine/player'
 import type { ShotGrade } from '../../engine/evaluate'
+import type { ValueGrid } from '../../engine/valueGrid'
 
 const course = loadCourse()
 /** Taps the first club on offer: nothing is picked for the player. */
@@ -36,6 +37,32 @@ function fakeClient(outcome: HitOutcome = outcomeTo(0, 250)) {
     init: vi.fn(async () => {}),
     loadHole: vi.fn(async (_i: number) => {}),
     hit: vi.fn(async (_b: unknown, _s: unknown, _stroke?: number) => o),
+  } satisfies PlayClient
+}
+
+
+/** A cheap stand-in for the engine's grid: expected strokes grow with distance to the pin (no hazards). */
+function syntheticGrid(holeIndex: number, cell = 10): ValueGrid {
+  const hole = course.holes[holeIndex]
+  const { min, max } = hole.bounds
+  const cols = Math.ceil((max.x - min.x) / cell), rows = Math.ceil((max.y - min.y) / cell)
+  const values = new Float32Array(cols * rows)
+  for (let i = 0; i < values.length; i++) {
+    const p = { x: min.x + ((i % cols) + 0.5) * cell, y: min.y + (Math.floor(i / cols) + 0.5) * cell }
+    values[i] = 2 + Math.hypot(p.x - hole.pin.x, p.y - hole.pin.y) / 80
+  }
+  return { origin: { ...min }, cell, cols, rows, values, holeNumber: hole.number }
+}
+
+/** Like fakeClient, but loadHole hands back a grid and the shot's own strokes gained (its execution) is set. */
+function gridClient(execution = 0.15) {
+  const hole = course.holes[0]
+  const o = outcomeTo(hole.tee.x, hole.tee.y + 250)
+  const out: HitOutcome = { ...o, grade: { ...o.grade, execution } }
+  return {
+    init: vi.fn(async () => {}),
+    loadHole: vi.fn(async (i: number) => syntheticGrid(i)),
+    hit: vi.fn(async (_b: unknown, _s: unknown, _stroke?: number) => out),
   } satisfies PlayClient
 }
 
@@ -362,6 +389,80 @@ describe('Play', () => {
   })
 })
 
+
+describe('Play strokes-gained map', () => {
+  async function ready(client: PlayClient) {
+    const view = render(<Play client={client} onExit={() => {}} animate={false} />)
+    await waitFor(() => expect(screen.queryByText(/walking to the tee/i)).toBeNull())
+    const svg = view.container.querySelector('svg.holemap')! as SVGSVGElement
+    const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: vb[2], height: vb[3] } as DOMRect)
+    return { svg, view }
+  }
+  const hitOnce = async (svg: SVGSVGElement) => {
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
+  }
+
+  it('is not drawn before the first shot while the setting is off', async () => {
+    const { view } = await ready(gridClient())
+    expect(view.container.querySelector('g.sg-overlay')).toBeNull()
+    expect(screen.queryByTestId('sg-legend')).toBeNull()
+  })
+
+  it('draws the overlay after a shot, with the shot\'s own result and the legend', async () => {
+    const { svg, view } = await ready(gridClient(0.15))
+    await hitOnce(svg)
+    await waitFor(() => expect(view.container.querySelector('g.sg-overlay')).toBeTruthy())
+    expect(view.container.querySelector('g.sg-overlay path')).toBeTruthy() // some cells are coloured
+    expect(screen.getByText('+0.15 SG')).toBeTruthy()
+    expect(screen.getByTestId('sg-legend').textContent).toMatch(/−0\.5.*0.*\+0\.5 SG/)
+    expect(screen.getByText('Strokes gained: +0.15')).toBeTruthy()
+  })
+
+  it('writes a loss with a real minus and two decimals', async () => {
+    const { svg } = await ready(gridClient(-0.3))
+    await hitOnce(svg)
+    await waitFor(() => expect(screen.getByText('−0.30 SG')).toBeTruthy())
+    expect(screen.getByText('Strokes gained: −0.30')).toBeTruthy()
+  })
+
+  it('shows no map when the engine sent no grid', async () => {
+    const { svg, view } = await ready(fakeClient())
+    await hitOnce(svg)
+    await waitFor(() => expect(screen.getByText(/^Best play./)).toBeTruthy())
+    expect(view.container.querySelector('g.sg-overlay')).toBeNull()
+  })
+
+  it('hides the after-shot map while feedback is held to the end of the hole', async () => {
+    saveSettings({ ...defaultSettings(), holdFeedback: true })
+    const { svg, view } = await ready(gridClient())
+    await hitOnce(svg)
+    await waitFor(() => expect(screen.getByTestId('stroke').textContent).toBe('2'))
+    expect(view.container.querySelector('g.sg-overlay')).toBeNull()
+  })
+
+  it('with the setting on, shows the map before the first shot, without a result label', async () => {
+    saveSettings({ ...defaultSettings(), sgMapBefore: true })
+    const { view } = await ready(gridClient())
+    await waitFor(() => expect(view.container.querySelector('g.sg-overlay')).toBeTruthy())
+    expect(view.container.querySelector('g.sg-finish')).toBeNull()
+    expect(screen.getByTestId('sg-legend')).toBeTruthy()
+  })
+
+  it('keeps the same before-shot overlay while the aim moves', async () => {
+    saveSettings({ ...defaultSettings(), sgMapBefore: true })
+    const { svg, view } = await ready(gridClient())
+    await waitFor(() => expect(view.container.querySelector('g.sg-overlay')).toBeTruthy())
+    const d = () => view.container.querySelector('g.sg-overlay path')!.getAttribute('d')
+    const before = d()
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    fireEvent.click(svg, { clientX: 60, clientY: 40 })
+    expect(d()).toBe(before)
+  })
+})
+
 describe('Play with the shot camera', () => {
   /** A stand-in for the 3D viewer: records every render's props and lets the test finish or fail it. */
   function fakeViewer() {
@@ -683,6 +784,20 @@ describe('Play with the shot camera', () => {
     await aimAndHit(again.container)
     await waitFor(() => expect(screen.getByTestId('stroke').textContent).toBe('5'))
     expect(v.state.mounts).toBe(2)
+  })
+
+  it('colours the map only once the 3D camera has finished', async () => {
+    const client = gridClient(0.15)
+    const v = fakeViewer()
+    const { container } = await readyCam(client, v)
+    await aimAndHit(container)
+    // The camera is up (and the result is in): no map, so no colours.
+    expect(screen.getByTestId('fake-viewer')).toBeTruthy()
+    expect(container.querySelector('g.sg-overlay')).toBeNull()
+    expect(screen.queryByText('+0.15 SG')).toBeNull()
+    v.finish()
+    expect(container.querySelector('g.sg-overlay')).toBeTruthy()
+    expect(screen.getByText('+0.15 SG')).toBeTruthy()
   })
 
   it('plays the camera in the full-screen overlay container (full viewport on phones)', async () => {

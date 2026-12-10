@@ -175,3 +175,10 @@ export function liePowerText(surface: Surface, club: ClubId): string | null {
   if (d >= 1) return null
   return `${SURFACE_LABEL[surface]} · ~${Math.round(d * 100)}% distance`
 }
+
+/** Strokes gained to two decimals with a sign and a real minus: "+0.15", "−0.30", "0.00". */
+export function fmtSG(n: number): string {
+  const s = Math.abs(n).toFixed(2)
+  if (s === '0.00') return s
+  return `${n < 0 ? MINUS : '+'}${s}`
+}
