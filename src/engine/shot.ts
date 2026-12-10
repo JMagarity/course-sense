@@ -257,18 +257,8 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
 
   // resolve the final point
   const rest = finalPoint
-  let end: BallState = { pos: finalPoint, surface: surfaceAt(hole, finalPoint) }
-  let penalty = 0
-
-  if (end.surface === 'water') {
-    events.push('water')
-    penalty = 1
-    end = waterDrop(hole, from.pos, finalPoint)
-  } else if (end.surface === 'ob') {
-    events.push('ob')
-    penalty = 1
-    end = { pos: from.pos, surface: from.surface }
-  }
+  const { end, penalty, event } = resolveRest(hole, from, finalPoint)
+  if (event) events.push(event)
 
   const result: ShotResult = {
     end,
@@ -286,6 +276,19 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
     events.push('holed_out_putts')
   }
   return result
+}
+
+/**
+ * Where a ball that physically stopped at `rest` is played from next, and what that cost: water is a
+ * penalty stroke and a drop on the flight line (waterDrop), out of bounds a penalty stroke and a replay
+ * from `from`; anything else stands. Shared by simulateShot and the strokes-gained map so both resolve
+ * hazards the same way.
+ */
+export function resolveRest(hole: Hole, from: BallState, rest: Vec2): { end: BallState; penalty: number; event?: 'water' | 'ob' } {
+  const surface = surfaceAt(hole, rest)
+  if (surface === 'water') return { end: waterDrop(hole, from.pos, rest), penalty: 1, event: 'water' }
+  if (surface === 'ob') return { end: { pos: from.pos, surface: from.surface }, penalty: 1, event: 'ob' }
+  return { end: { pos: rest, surface }, penalty: 0 }
 }
 
 /**
