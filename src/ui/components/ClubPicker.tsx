@@ -11,9 +11,27 @@ type Props = {
   disabled?: boolean
   /** Carry (yd) for the selected swing, shown when it is not a full swing. */
   swingCarry?: number
+  /** Distance (yd) from the ball to the pin; near the green it picks the short-game swing. */
+  toPin?: number
 }
 
-export function ClubPicker({ options, value, onChange, disabled, swingCarry }: Props) {
+/** Within 50 yd of the pin a wedge defaults to chip (under 25 yd) or pitch; otherwise the first allowed swing. */
+export function defaultSwing(swings: Swing[], toPin: number | undefined): Swing {
+  if (toPin !== undefined && toPin < 50) {
+    const want: Swing = toPin < 25 ? 'chip' : 'pitch'
+    if (swings.includes(want)) return want
+  }
+  return swings[0]
+}
+
+/** Swing for a tapped club: re-tapping the same club, or any club away from the green, keeps the current swing when allowed. */
+function pickSwing(o: ClubOption, value: ClubChoice | null, toPin: number | undefined): Swing {
+  const near = toPin !== undefined && toPin < 50
+  if (value && o.swings.includes(value.swing) && (!near || value.club === o.club)) return value.swing
+  return defaultSwing(o.swings, toPin)
+}
+
+export function ClubPicker({ options, value, onChange, disabled, swingCarry, toPin }: Props) {
   const current = value ? options.find(o => o.club === value.club) : undefined
   return (
     <div className="club-picker">
@@ -27,7 +45,7 @@ export function ClubPicker({ options, value, onChange, disabled, swingCarry }: P
             disabled={disabled}
             onClick={() => onChange({
               club: o.club,
-              swing: value && o.swings.includes(value.swing) ? value.swing : o.swings[0],
+              swing: pickSwing(o, value, toPin),
             })}
           >
             <span className="club-name">{o.club}</span>

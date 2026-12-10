@@ -8,6 +8,10 @@ export type PuttPlan = { duration: number; putts: PuttSegment[]; at(t: number): 
 
 const FT_PER_YD = 3
 const GAP = 0.25
+/** The holed ball drops into the cup (about 4.25 in wide) over this long, easing in like gravity. */
+export const SINK_TIME = 0.25
+/** How far below the green surface the ball ends, in yards: enough to vanish into the cup. */
+export const SINK_DEPTH = -0.1
 const easeOut = (u: number) => 1 - (1 - u) ** 2
 /** A missed first putt leaves at most this fraction of its own length (a 2-footer never leaves 8 ft). */
 export const FIRST_LEAVE_FRAC = 0.6
@@ -48,8 +52,9 @@ export function puttPlan(ballPos: Vec2, pin: Vec2, putts: 1 | 2 | 3 | 4, handica
     }
     const feet = dist(cur, to) * FT_PER_YD
     const dur = 0.8 + feet / 20
-    segs.push({ from: cur, to, holed, start: t, end: t + dur })
-    t += dur + GAP
+    const end = t + dur + (holed ? SINK_TIME : 0)
+    segs.push({ from: cur, to, holed, start: t, end })
+    t = end + GAP
     cur = to
   }
   const duration = segs[segs.length - 1].end
@@ -62,12 +67,19 @@ export function puttPlan(ballPos: Vec2, pin: Vec2, putts: 1 | 2 | 3 | 4, handica
       for (const s of segs) {
         if (time < s.end) {
           if (time < s.start) return { x: s.from.x, y: s.from.y, z: 0 }
-          const u = easeOut((time - s.start) / (s.end - s.start))
+          const roll = s.holed ? s.end - s.start - SINK_TIME : s.end - s.start
+          const el = time - s.start
+          if (s.holed && el > roll) {
+            // Rolled to the cup centre and stopped there; now it drops straight down.
+            const k = (el - roll) / SINK_TIME
+            return { x: s.to.x, y: s.to.y, z: SINK_DEPTH * k * k }
+          }
+          const u = easeOut(el / roll)
           return { x: s.from.x + (s.to.x - s.from.x) * u, y: s.from.y + (s.to.y - s.from.y) * u, z: 0 }
         }
       }
       const last = segs[segs.length - 1]
-      return { x: last.to.x, y: last.to.y, z: 0 }
+      return { x: last.to.x, y: last.to.y, z: SINK_DEPTH }
     },
   }
 }

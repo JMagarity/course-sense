@@ -278,10 +278,12 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
       // Ball, shadow and pin, scaled so they never vanish at range.
       const k = screenScale(BALL_R, camera.position.distanceTo(ballV), FOV, viewH, BALL_MIN_PX)
       ball.scale.setScalar(k)
-      ball.position.set(ballV.x, ballV.y + 0.1 + BALL_R * k, ballV.z)
+      // Holed: z runs 0 to -0.1 yd and the ball drops through the cup disc (hidden by the green below it).
+      const sink = Math.min(1, Math.max(0, -pos.z / 0.1))
+      ball.position.set(ballV.x, ballV.y + (0.1 + BALL_R * k) * (1 - sink) - BALL_R * k * sink, ballV.z)
       shadow.scale.setScalar(k)
       shadow.position.set(ballV.x, 0.11, ballV.z)
-      ;(shadow.material as THREE.MeshBasicMaterial).opacity = 0.35 * Math.max(0.25, 1 - pos.z / 40)
+      ;(shadow.material as THREE.MeshBasicMaterial).opacity = 0.35 * Math.max(0.25, 1 - pos.z / 40) * (1 - sink)
       if (pin) pin.scale.setScalar(screenScale(FLAG_H, camera.position.distanceTo(pinV), FOV, viewH, FLAG_MIN_PX))
       if (flag) flag.rotation.y = Math.sin(performance.now() / 400) * 0.25
 

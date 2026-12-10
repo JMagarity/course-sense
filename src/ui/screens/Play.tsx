@@ -392,7 +392,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
           </div>
         )}
         <ClubPicker options={options} value={sel} onChange={setChoice} disabled={busy || playing}
-          swingCarry={shortSwing && !aim ? undefined : ring} />
+          swingCarry={shortSwing && !aim ? undefined : ring} toPin={toPin} />
         {!aim && <p className="muted aim-hint">Tap the map to set your aim.</p>}
         <button className="primary" disabled={!aim || !sel || busy || loading || playing} onClick={onHit}>Hit</button>
         {last && !playing && (

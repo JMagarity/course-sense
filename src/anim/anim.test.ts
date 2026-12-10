@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { APEX_PER_CARRY, flightPlan, cosmeticSeed, MAX_DURATION, type FlightPlan } from './flightPlan'
-import { puttPlan } from './puttPlan'
+import { puttPlan, SINK_DEPTH, SINK_TIME } from './puttPlan'
 import { dist } from '../engine/geometry'
 import { windEffect, type Wind } from '../engine/wind'
 import { screenScale } from './scale'
@@ -245,13 +245,39 @@ describe('flightPlan', () => {
 
 describe('puttPlan', () => {
   const ball = { x: 0, y: 0 }, pin = { x: 0, y: 8 }
+  it('the holed putt sinks below the surface at exactly the pin x/y; misses never go below it', () => {
+    const plan = puttPlan(ball, pin, 3, 12, 5)
+    const last = plan.at(plan.duration)
+    expect(last.z).toBeLessThan(0)
+    expect(last.x).toBe(pin.x)
+    expect(last.y).toBe(pin.y)
+    const holed = plan.putts[2]
+    for (let t = 0; t <= plan.duration + 1e-9; t += 0.005) {
+      const p = plan.at(t)
+      if (t < holed.start) expect(p.z).toBe(0)
+      else expect(p.z).toBeLessThanOrEqual(0)
+      if (t >= holed.end - SINK_TIME) { expect(p.x).toBe(pin.x); expect(p.y).toBe(pin.y) }
+    }
+    expect(plan.at(holed.end - SINK_TIME).z).toBe(0)
+  })
+  it('is continuous: no jump between frames', () => {
+    for (const n of [1, 2, 3, 4] as const) {
+      const plan = puttPlan(ball, pin, n, 12, 9)
+      let prev = plan.at(0)
+      for (let t = 0.002; t <= plan.duration; t += 0.002) {
+        const p = plan.at(t)
+        expect(Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z)).toBeLessThan(0.05)
+        prev = p
+      }
+    }
+  })
   for (const n of [1, 2, 3, 4] as const) {
     it(`${n} putt(s): only the last is holed and ends at the pin`, () => {
       const plan = puttPlan(ball, pin, n, 12, 42)
       expect(plan.putts).toHaveLength(n)
       plan.putts.forEach((p, i) => expect(p.holed).toBe(i === n - 1))
       expect(plan.putts[n - 1].to).toEqual(pin)
-      expect(plan.at(plan.duration)).toEqual({ x: pin.x, y: pin.y, z: 0 })
+      expect(plan.at(plan.duration)).toEqual({ x: pin.x, y: pin.y, z: SINK_DEPTH })
     })
   }
   it('is deterministic per seed and differs across seeds', () => {

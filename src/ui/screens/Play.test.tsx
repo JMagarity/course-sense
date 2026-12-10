@@ -153,6 +153,35 @@ describe('Play', () => {
     expect(swings[0].getAttribute('aria-pressed')).toBe('true')
   })
 
+  describe('swing default near the pin', () => {
+    const wedgeProfile: PlayerProfile = { ...profile, inBag: ['D', '3W', '5i', '7i', '9i', 'PW', 'SW', 'LW', 'P'] }
+    async function ballAt(yd: number) {
+      const hole = course.holes[0]
+      saveActiveRound({
+        ...newRound(course, wedgeProfile, 4242),
+        ball: { pos: { x: hole.pin.x, y: hole.pin.y - yd }, surface: 'fairway' },
+      })
+      await ready(fakeClient())
+    }
+    const selectedSwing = () => within(screen.getByRole('group', { name: 'Swing' })).getAllByRole('button')
+      .find(b => b.getAttribute('aria-pressed') === 'true')?.textContent
+    it('22 yd out, a lob wedge selects chip', async () => {
+      await ballAt(22)
+      pickClub(/^LW/)
+      expect(selectedSwing()).toBe('chip')
+    })
+    it('40 yd out, a sand wedge selects pitch', async () => {
+      await ballAt(40)
+      pickClub(/^SW/)
+      expect(selectedSwing()).toBe('pitch')
+    })
+    it('120 yd out, a pitching wedge selects full', async () => {
+      await ballAt(120)
+      pickClub(/^PW/)
+      expect(selectedSwing()).toBe('full')
+    })
+  })
+
   it('shows To mark as a dash until an aim is placed, then the yards to it', async () => {
     const { svg } = await ready(fakeClient())
     expect(screen.getByTestId('to-mark').textContent).toBe('–')
