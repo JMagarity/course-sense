@@ -6,6 +6,7 @@ import { screenScale } from '../anim/scale'
 import type { Hole, Vec2 } from '../engine/types'
 import { windSpeed, type Wind } from '../engine/wind'
 import { buildScene } from './buildScene'
+import { CAM_NEAR, CameraRig, makeTimeline, stateAt as timelineStateAt, unit, type State, type Timeline } from './cameraRig'
 import { BALL_MIN_PX, BALL_R, COLORS, FLAG_H, FLAG_MIN_PX, FOV } from './style'
 import { canUseWebGL } from './support'
 
@@ -48,8 +49,6 @@ export function setRendererFactory(f: (() => RendererLike) | null): void {
   rendererFactory = f ?? defaultFactory
 }
 
-const PUTT_GAP = 0.4
-const END_HOLD = 0.5
 const TRAIL_STEP = 0.03
 const TRAIL_MAX = 400
 /** Median frame time above this (ms) is too slow for the camera. */
@@ -63,11 +62,6 @@ const STALL_MS = 500
 
 type V2 = { x: number; y: number }
 const toV = (p: Point3, out: THREE.Vector3) => out.set(p.x, p.z, -p.y)
-const unit = (a: V2, b: V2, fallback: V2): V2 => {
-  const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy)
-  return d < 1e-6 ? fallback : { x: dx / d, y: dy / d }
-}
-const damp = (k: number, dt: number) => 1 - Math.exp(-k * dt)
 const pageVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b)
@@ -79,20 +73,6 @@ const fill: React.CSSProperties = { position: 'absolute', inset: 0 }
 const chip: React.CSSProperties = {
   position: 'absolute', background: 'rgba(15,30,22,.55)', color: '#fff', padding: '6px 9px', borderRadius: 8,
   font: '600 13px/1.2 system-ui, sans-serif', textShadow: '0 1px 2px rgba(0,0,0,.45)', pointerEvents: 'none',
-}
-
-/** A plan laid out on one clock: flight, a gap, the putts, then a short hold on the final state. */
-type Timeline = {
-  flight: FlightPlan | null
-  putts: PuttPlan | null
-  F: number
-  P: number
-  puttStart: number
-  playEnd: number
-  total: number
-  startPos: Point3
-  /** Line of play for the camera: from the start toward where the ball comes to rest (or the pin). */
-  dir0: V2
 }
 
 export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, onUnsupported }: ShotViewerProps) {
@@ -186,7 +166,7 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
 
     const pin = scene.getObjectByName('pin')
     const flag = scene.getObjectByName('flag')
-    const camera = new THREE.PerspectiveCamera(FOV, 1, 0.3, 900)
+    const camera = new THREE.PerspectiveCamera(FOV, 1, CAM_NEAR, 900)
     let viewH = 600
 
     const resize = () => {
@@ -202,23 +182,12 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
     window.addEventListener('resize', resize)
 
     const fallbackDir = unit(hole.tee, hole.pin, { x: 0, y: 1 })
-    const timeline = (f: FlightPlan | null, p: PuttPlan | null): Timeline => {
-      const F = f?.duration ?? 0
-      const P = p?.duration ?? 0
-      const puttStart = F + (p ? PUTT_GAP : 0)
-      const playEnd = puttStart + P
-      const rest0 = holdAtRef.current ?? hole.tee
-      const startPos: Point3 = f ? f.at(0).pos : p ? p.at(0) : { x: rest0.x, y: rest0.y, z: 0 }
-      return { flight: f, putts: p, F, P, puttStart, playEnd, total: playEnd + END_HOLD, startPos, dir0: unit(startPos, f?.rest ?? hole.pin, fallbackDir) }
-    }
+    const timeline = (f: FlightPlan | null, p: PuttPlan | null): Timeline =>
+      makeTimeline(f, p, holdAtRef.current ?? hole.tee, hole.pin, fallbackDir)
     let tl = timeline(null, null)
-    let puttDir: V2 = tl.dir0
+    const rig = new CameraRig(hole.pin, tl.dir0)
 
-    const camPos = new THREE.Vector3()
-    const look = new THREE.Vector3()
     const ballV = new THREE.Vector3()
-    const wantPos = new THREE.Vector3()
-    const wantLook = new THREE.Vector3()
     const pinV = new THREE.Vector3(hole.pin.x, 0, -hole.pin.y)
     const trailV = new THREE.Vector3()
 
@@ -227,53 +196,15 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
     let hudLabel: string | null = null
     let hudPutts = 0
 
-    type State = { pos: Point3; mode: 'hold' | 'air' | 'ground' | 'putt' }
-    const stateAt = (t: number): State => {
-      const { flight: f, putts: p, F, P, puttStart, playEnd, startPos } = tl
-      if (!f && !p) return { pos: startPos, mode: 'hold' }
-      if (f && t < F) {
-        const s = f.at(t)
-        const mode = s.phase === 'hold' ? 'hold' : s.phase === 'flight' || s.phase === 'drop' ? 'air' : 'ground'
-        return { pos: s.pos, mode: t < 0.05 && s.phase === 'hold' ? 'hold' : mode }
-      }
-      if (p && t < playEnd) return { pos: p.at(Math.max(0, t - puttStart)), mode: t >= puttStart ? 'putt' : 'ground' }
-      if (p) return { pos: p.at(P), mode: 'putt' }
-      return { pos: f ? f.at(F).pos : startPos, mode: 'ground' }
-    }
+    const stateAt = (t: number): State => timelineStateAt(tl, t)
 
     const place = (state: State, t: number, dt: number, snap: boolean) => {
-      const { pos, mode } = state
-      const { flight: f, putts: p, F, playEnd, dir0 } = tl
+      const { pos } = state
+      const { flight: f, putts: p, F, playEnd } = tl
       toV(pos, ballV)
-      const bx = pos.x, by = pos.y
-
-      // Camera target for this phase.
-      if (mode === 'putt') {
-        const d = unit({ x: bx, y: by }, hole.pin, puttDir)
-        puttDir = d
-        wantPos.set(bx - d.x * 3, 0.6, -(by - d.y * 3))
-        wantLook.set(hole.pin.x, 0.1, -hole.pin.y)
-      } else if (mode === 'hold') {
-        wantPos.set(bx - dir0.x * 14, 5, -(by - dir0.y * 14))
-        wantLook.set(bx + dir0.x * 80, 2, -(by + dir0.y * 80))
-      } else if (mode === 'air') {
-        wantPos.set(bx - dir0.x * 18, pos.z + 5, -(by - dir0.y * 18))
-        wantLook.copy(ballV)
-      } else {
-        wantPos.set(bx - dir0.x * 3.2, 1.5, -(by - dir0.y * 3.2))
-        wantLook.copy(ballV).lerp(pinV, 0.45)
-        wantLook.y = 0
-      }
-      wantPos.y = Math.max(0.4, wantPos.y)
-      if (snap) {
-        camPos.copy(wantPos)
-        look.copy(wantLook)
-      } else {
-        camPos.lerp(wantPos, damp(mode === 'air' ? 2.2 : mode === 'hold' ? 4 : 3, dt))
-        look.lerp(wantLook, damp(7, dt))
-      }
-      camera.position.copy(camPos)
-      camera.lookAt(look)
+      rig.step(tl, state, t, dt, snap)
+      camera.position.set(rig.pos.x, rig.pos.y, rig.pos.z)
+      camera.lookAt(rig.look.x, rig.look.y, rig.look.z)
 
       // Ball, shadow and pin, scaled so they never vanish at range.
       const k = screenScale(BALL_R, camera.position.distanceTo(ballV), FOV, viewH, BALL_MIN_PX)
@@ -339,7 +270,7 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
       cancelAnimationFrame(raf)
       const snap = framesDrawn <= 1
       tl = timeline(f, p)
-      puttDir = tl.dir0
+      rig.setLine(tl.dir0)
       trailN = 0
       trailIdx = 0
       const { total } = tl
