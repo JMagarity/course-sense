@@ -18,14 +18,22 @@ const grade = (over: Partial<ShotGrade> = {}): ShotGrade => ({
 const props = { hole, from: OPEN_FAIRWAY_BALL.pos }
 
 describe('FeedbackCard', () => {
-  it('renders the one-line comparison', () => {
-    render(<FeedbackCard grade={grade()} {...props} />)
-    expect(screen.getByText(
-      'Best: Punch out to the fairway, 4.6 expected strokes to finish · Yours: 5-iron, full, at the pin, 5.3 → decision cost 0.7',
-    )).toBeTruthy()
+  // strokesGained -0.9 and execution -0.6 put the ball's expected strokes before the shot at
+  // -0.9 + 0.6 + 5.3 = 5.0: punch (4.6) is +0.40 expected, 8-iron (4.9) +0.10, 5-iron (5.3) -0.30.
+  const sgGrade = (over: Partial<ShotGrade> = {}) => grade({ strokesGained: -0.9, ...over })
+
+  it("leads with the shot's strokes gained, then best and yours as expected strokes gained", () => {
+    render(<FeedbackCard grade={sgGrade()} {...props} />)
+    const lines = [...document.querySelectorAll('.feedback > p')].map(p => p.textContent)
+    expect(lines).toEqual([
+      'Strokes gained: −0.90',
+      'Best play: Punch out to the fairway, +0.40 expected',
+      'Yours: 5-iron, full, at the pin, −0.30 expected',
+    ])
+    expect(document.body.textContent).not.toMatch(/decision cost|strokes to finish/)
   })
 
-  it('adds a Strokes gained line, signed with two decimals', () => {
+  it('signs strokes gained with two decimals', () => {
     const { rerender } = render(<FeedbackCard grade={grade({ strokesGained: 0.153 })} {...props} />)
     expect(screen.getByText('Strokes gained: +0.15')).toBeTruthy()
     rerender(<FeedbackCard grade={grade({ strokesGained: -0.6 })} {...props} />)
@@ -34,36 +42,60 @@ describe('FeedbackCard', () => {
     expect(screen.getByText('Strokes gained: 0.00')).toBeTruthy()
   })
 
-  it('uses strokesGained, not execution, and leaves the line out for a grade saved without it', () => {
-    const { rerender } = render(<FeedbackCard grade={grade({ execution: 0.4, strokesGained: -0.25 })} {...props} />)
-    expect(screen.getByText('Strokes gained: −0.25')).toBeTruthy()
-    rerender(<FeedbackCard grade={grade({ execution: 0.4 })} {...props} />)
-    expect(screen.queryByText(/Strokes gained/)).toBeNull()
+  it('shows one Best play line when the cost is under 0.05', () => {
+    // before = -0.9 + 1.3 + 4.6 = 5.0, so the punch is +0.40 expected.
+    render(<FeedbackCard grade={sgGrade({ chosen: punch, decisionCost: 0.02, execution: -1.3 })} {...props} />)
+    expect(screen.getByText('Best play: Punch out to the fairway, +0.40 expected')).toBeTruthy()
+    expect(screen.queryByText(/^Yours/)).toBeNull()
   })
 
-  it('says Best play when the cost is under 0.05', () => {
-    render(<FeedbackCard grade={grade({ chosen: punch, decisionCost: 0.02 })} {...props} />)
-    expect(screen.getByText('Best play: Punch out to the fairway, 4.6 expected strokes to finish')).toBeTruthy()
-    expect(screen.queryByText(/decision cost/)).toBeNull()
+  it("gives the best play's number when yours is within 0.05 of it, matching Details", () => {
+    const nearPunch = opt(punch.shot, 4.63, 0.02, 0)
+    // execution -1.27 keeps the expectation before the shot at 5.0: -0.9 + 1.27 + 4.63.
+    render(<FeedbackCard grade={sgGrade({ chosen: nearPunch, decisionCost: 0.03, execution: -1.27 })} {...props} />)
+    expect(screen.getByText('Best play: Punch out to the fairway, +0.40 expected')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /details/i }))
+    expect(within(within(screen.getByRole('table')).getAllByRole('row')[1]).getByText('+0.40')).toBeTruthy()
   })
 
-  it('opens Details with the top 3, Penalty % and Green %, and the execution line', () => {
-    render(<FeedbackCard grade={grade()} {...props} />)
+  it('opens Details with expected strokes gained per play, Penalty %, Green % and the execution line', () => {
+    render(<FeedbackCard grade={sgGrade()} {...props} />)
     expect(screen.queryByText(/Penalty %/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /details/i }))
     const table = screen.getByRole('table')
-    expect(within(table).getByText('Exp.')).toBeTruthy()
-    expect(screen.getByText('Expected strokes to finish the hole from here, for a golfer at your handicap.')).toBeTruthy()
+    expect(within(table).getByText('Exp. SG')).toBeTruthy()
+    expect(screen.getByText('Expected strokes gained for each play, for a golfer at your handicap. Higher is better.')).toBeTruthy()
     expect(document.body.textContent).not.toMatch(/avg/i)
     expect(within(table).getByText('Penalty %')).toBeTruthy()
     expect(within(table).getByText('Green %')).toBeTruthy()
     const rows = within(table).getAllByRole('row')
     expect(rows).toHaveLength(4) // header + 3
     expect(within(rows[1]).getByText('Punch out to the fairway')).toBeTruthy()
+    expect(within(rows[1]).getByText('+0.40')).toBeTruthy()
     expect(within(rows[1]).getByText('2%')).toBeTruthy()
+    expect(within(rows[2]).getByText('+0.10')).toBeTruthy()
+    expect(within(rows[3]).getByText('−0.30')).toBeTruthy()
     expect(within(rows[3]).getByText('31%')).toBeTruthy()
     expect(within(rows[3]).getByText('12%')).toBeTruthy()
     expect(screen.getByText('Execution: −0.6 (worse than expected)')).toBeTruthy()
+  })
+
+  it('keeps the expected-strokes wording for a grade saved without strokes gained', () => {
+    render(<FeedbackCard grade={grade()} {...props} />)
+    expect(screen.queryByText(/Strokes gained/)).toBeNull()
+    expect(screen.getByText(
+      'Best: Punch out to the fairway, 4.6 expected strokes to finish · Yours: 5-iron, full, at the pin, 5.3 → decision cost 0.7',
+    )).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /details/i }))
+    expect(within(screen.getByRole('table')).getByText('Exp.')).toBeTruthy()
+    expect(within(screen.getByRole('table')).getByText('4.6')).toBeTruthy()
+    expect(screen.getByText('Expected strokes to finish the hole from here, for a golfer at your handicap.')).toBeTruthy()
+  })
+
+  it('says Best play in the old wording when the cost is under 0.05 and strokes gained is missing', () => {
+    render(<FeedbackCard grade={grade({ chosen: punch, decisionCost: 0.02 })} {...props} />)
+    expect(screen.getByText('Best play: Punch out to the fairway, 4.6 expected strokes to finish')).toBeTruthy()
+    expect(screen.queryByText(/decision cost/)).toBeNull()
   })
 
   it('reports better-than-expected execution with a plus', () => {
