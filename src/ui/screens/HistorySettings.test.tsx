@@ -78,10 +78,10 @@ describe('Settings', () => {
   })
   it('loadSettings turns the map off for settings saved before it existed', () => {
     localStorage.setItem('cs.settings.v1', JSON.stringify({ holdFeedback: true, mode: 'real', wind: false, shotCamera: false }))
-    expect(loadSettings()).toEqual({ holdFeedback: true, mode: 'real', wind: false, shotCamera: false, sgMapBefore: false })
+    expect(loadSettings()).toEqual({ holdFeedback: true, mode: 'real', wind: false, shotCamera: false, sgMapBefore: false, course: '' })
   })
   it('Edit bag routes to setup', () => {
-    saveSettings({ holdFeedback: false, mode: 'real', wind: true, shotCamera: true, sgMapBefore: false })
+    saveSettings({ holdFeedback: false, mode: 'real', wind: true, shotCamera: true, sgMapBefore: false, course: '' })
     const onEditBag = vi.fn()
     render(<Settings onExit={() => {}} onEditBag={onEditBag} />)
     fireEvent.click(screen.getByRole('button', { name: /edit bag/i }))

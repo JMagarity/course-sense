@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { loadSettings, saveSettings, type Settings as SettingsState } from '../../storage'
+import { COURSE_NAMES, loadCourse } from '../../course/course'
 
 type Props = { onExit: () => void; onEditBag: () => void }
 
@@ -13,6 +14,26 @@ export function Settings({ onExit, onEditBag }: Props) {
   return (
     <section className="stack">
       <h1>Settings</h1>
+      <hr />
+      <fieldset className="setting-group">
+        <legend className="setting-name">Course</legend>
+        {COURSE_NAMES.map((name, i) => {
+          const c = loadCourse(name)
+          const checked = settings.course === name || (i === 0 && !COURSE_NAMES.includes(settings.course))
+          return (
+            <label key={name} className="setting">
+              <input type="radio" name="course" checked={checked} onChange={() => update({ course: name })} />
+              <span>
+                <span className="setting-name">{name}</span>
+                <span className="muted block">
+                  {c.source ? `Real course, par ${c.holes.reduce((t, h) => t + h.par, 0)}. ${c.attribution ?? ''}.` : 'Made-up practice course.'}
+                  {' '}Takes effect from your next round.
+                </span>
+              </span>
+            </label>
+          )
+        })}
+      </fieldset>
       <hr />
       <label className="setting">
         <input type="checkbox" checked={settings.mode === 'learning'}

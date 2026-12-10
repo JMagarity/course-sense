@@ -45,7 +45,6 @@ type Props = {
 }
 
 const FLIGHT_MS = 1100
-const course = loadCourse()
 
 /** Stands in when the 3D chunk can't be loaded (e.g. offline without it cached): the camera turns off. */
 function ViewerUnavailable({ onUnsupported }: ShotViewerProps) {
@@ -117,13 +116,15 @@ function describeEnd(record: ShotRecord, pin: Vec2): string {
 }
 
 /** Default feedback: the card after each shot, or a note while the hole's feedback is held. */
-function defaultFeedback({ record, hold }: FeedbackSlotProps): ReactNode {
+function defaultFeedback({ record, round, hold }: FeedbackSlotProps): ReactNode {
   if (hold) return <p className="muted">Feedback is held until the end of the hole.</p>
-  return <FeedbackCard grade={record.grade} hole={course.holes[record.hole]} from={record.from.pos} />
+  return <FeedbackCard grade={record.grade} hole={loadCourse(round.courseName).holes[record.hole]} from={record.from.pos} />
 }
 
 export function Play({ client, onExit, animate = true, renderFeedback = defaultFeedback, viewer: Viewer = LazyShotViewer, aimViewer: AimViewer = LazyAimView }: Props) {
   const [round, setRound] = useState<RoundState | null>(() => loadActiveRound())
+  /** The course this round is played on (rounds saved before there was a choice: the default). */
+  const course = loadCourse(round?.courseName)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)

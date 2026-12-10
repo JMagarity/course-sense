@@ -5,7 +5,6 @@ import { fmtSG } from '../format'
 import { FeedbackCard } from './FeedbackCard'
 import { HoleStrokes, strokeRows } from './HoleStrokes'
 
-const course = loadCourse()
 
 type Props = {
   round: RoundState
@@ -21,6 +20,7 @@ export const toParText = (n: number): string => (n === 0 ? 'E' : n > 0 ? `+${n}`
 
 /** "2 putts · 5 (+1) · Round +3", or "Picked up (10)". */
 export function holeResultLine(round: RoundState, holeIndex: number, putts?: number): string {
+  const course = loadCourse(round.courseName)
   const score = round.scores[holeIndex] ?? 0
   if (round.pickedUp[holeIndex]) return `Picked up (${score})`
   const toPar = round.scores.reduce<number>((acc, sc, i) => (sc === null ? acc : acc + sc - course.holes[i].par), 0)
@@ -30,6 +30,7 @@ export function holeResultLine(round: RoundState, holeIndex: number, putts?: num
 
 /** The end of a hole: putts and score, every stroke against the best option, and the only way on. */
 export function HoleResultCard({ round, holeIndex, putts, last, onNext }: Props) {
+  const course = loadCourse(round.courseName)
   const hole = course.holes[holeIndex]
   const records = round.shots.filter(r => r.hole === holeIndex)
   const pickedUp = round.pickedUp[holeIndex] ?? false

@@ -1,12 +1,15 @@
 import type { Course, Hole, Vec2 } from '../engine/types'
 import { dist, surfaceAt } from '../engine/geometry'
-import courseJson from './harrowgate.json'
+import harrowgateJson from './harrowgate.json'
+import commonwealthJson from './commonwealth.json'
 
 export const FEATURE_TAGS = [
   'forced_carry_water', 'dogleg', 'reachable_par5_water', 'ob_tee_shot', 'short_par4', 'trees',
 ] as const
 
 const LENGTH_RANGE: Record<number, [number, number]> = { 3: [120, 220], 4: [300, 460], 5: [470, 580] }
+/** Real courses (imported from map data) are measured from the mapped tee, which may be any set: wider ranges. */
+const REAL_LENGTH_RANGE: Record<number, [number, number]> = { 3: [80, 280], 4: [250, 600], 5: [400, 680] }
 const SHORT_PAR4_MAX = 365
 const TREES_IN_PLAY_YD = 60
 
@@ -18,7 +21,7 @@ function distToSegment(p: Vec2, a: Vec2, b: Vec2): number {
 }
 
 /** Returns a list of problems with a hole's data; empty means it is valid. */
-export function validateHole(h: Hole): string[] {
+export function validateHole(h: Hole, real = false): string[] {
   const errs: string[] = []
   const { min, max } = h.bounds
   if (!(min.x < max.x && min.y < max.y)) errs.push('bounds are empty or inverted')
@@ -39,7 +42,7 @@ export function validateHole(h: Hole): string[] {
   if (!h.areas.some((a) => a.surface === 'green') || surfaceAt(h, h.pin) !== 'green') errs.push('pin is not inside a green area')
 
   const len = dist(h.tee, h.pin)
-  const range = LENGTH_RANGE[h.par]
+  const range = (real ? REAL_LENGTH_RANGE : LENGTH_RANGE)[h.par]
   if (!range || len < range[0] || len > range[1]) errs.push(`length ${Math.round(len)} yd does not suit par ${h.par}`)
 
   const features = h.features ?? []
@@ -64,22 +67,34 @@ export function validateHole(h: Hole): string[] {
 }
 
 export function validateCourse(c: Course): string[] {
+  const real = c.source !== undefined
   const errs: string[] = []
   if (!c.name || !c.name.trim()) errs.push('course has no name')
   if (c.holes.length !== 18) errs.push(`expected 18 holes, found ${c.holes.length}`)
   c.holes.forEach((h, i) => {
     if (h.number !== i + 1) errs.push(`hole at index ${i} is numbered ${h.number}`)
-    for (const e of validateHole(h)) errs.push(`Hole ${h.number}: ${e}`)
+    for (const e of validateHole(h, real)) errs.push(`Hole ${h.number}: ${e}`)
   })
   const par = c.holes.reduce((s, h) => s + h.par, 0)
   if (par < 70 || par > 72) errs.push(`course par ${par} is outside 70-72`)
   return errs
 }
 
-/** Loads the bundled course and throws a descriptive error if its data is malformed. */
-export function loadCourse(): Course {
-  const course = courseJson as unknown as Course
+const BUNDLED = [harrowgateJson, commonwealthJson] as unknown as Course[]
+/** Names of the bundled courses; the first is the default. */
+export const COURSE_NAMES: readonly string[] = BUNDLED.map(c => c.name)
+const checked = new Map<string, Course>()
+
+/**
+ * Loads a bundled course by name (the default course for an unknown or missing name, e.g. a round
+ * saved before there was a choice) and throws a descriptive error if its data is malformed.
+ */
+export function loadCourse(name?: string): Course {
+  const course = BUNDLED.find(c => c.name === name) ?? BUNDLED[0]
+  const done = checked.get(course.name)
+  if (done) return done
   const errs = validateCourse(course)
   if (errs.length) throw new Error(`Invalid course data:\n - ${errs.join('\n - ')}`)
+  checked.set(course.name, course)
   return course
 }

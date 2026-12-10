@@ -172,3 +172,6 @@ button.worst { width: 100%; text-align: left; border: 0; border-radius: 0; paddi
 .aim-view-wrap { position: relative; height: min(60vh, 560px); }
 @media (min-width: 900px) { .aim-view-wrap { height: min(78vh, 760px); } }
 .view-toggle { position: absolute; right: 0.5rem; bottom: 0.5rem; z-index: 2; padding: 0.3rem 0.7rem; background: var(--paper); border: 1px solid var(--rule); font: inherit; font-size: 0.9rem; cursor: pointer; }
+
+.setting-group { border: 0; padding: 0; margin: 0; display: grid; gap: 0.75rem; }
+.setting-group > legend { margin-bottom: 0.5rem; }

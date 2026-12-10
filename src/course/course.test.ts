@@ -130,3 +130,24 @@ describe('validateHole', () => {
     expect(validateHole(h).join('|')).toMatch(/unknown feature/)
   })
 })
+
+describe('bundled courses', () => {
+  it('loads each course by name, and the default for a missing or unknown name', async () => {
+    const { COURSE_NAMES, loadCourse: load } = await import('./course')
+    expect(COURSE_NAMES).toEqual(['Harrowgate Pines Golf Club', 'Commonwealth National Golf Club'])
+    for (const n of COURSE_NAMES) expect(load(n).name).toBe(n)
+    expect(load().name).toBe(COURSE_NAMES[0])
+    expect(load('No Such Course').name).toBe(COURSE_NAMES[0])
+  })
+
+  it('Commonwealth National (OpenStreetMap) is a valid 18-hole course with its credit', async () => {
+    const { loadCourse: load, validateCourse: check } = await import('./course')
+    const c = load('Commonwealth National Golf Club')
+    expect(check(c)).toEqual([])
+    expect(c.holes).toHaveLength(18)
+    expect(c.source).toBe('OpenStreetMap')
+    expect(c.attribution).toMatch(/OpenStreetMap contributors/)
+    // Only each hole's own green is a green (others in view are short grass), so nothing putts out on the wrong green.
+    for (const h of c.holes) expect(h.areas.filter(x => x.surface === 'green')).toHaveLength(1)
+  })
+})

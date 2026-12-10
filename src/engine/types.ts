@@ -17,7 +17,14 @@ export type Hole = {
   features?: string[]
 }
 
-export type Course = { name: string; holes: Hole[] }
+export type Course = {
+  name: string
+  holes: Hole[]
+  /** Where a real course's data came from (e.g. 'OpenStreetMap'); absent on authored courses. */
+  source?: string
+  /** Credit the data's licence requires, shown with the course. */
+  attribution?: string
+}
 
 export type ClubId =
   | 'D' | '3W' | '5W' | '4i' | '5i' | '6i' | '7i' | '8i' | '9i'

@@ -283,7 +283,7 @@ describe('Play', () => {
   })
 
   it('holds feedback until the hole is done, then shows the cards in sequence', async () => {
-    saveSettings({ holdFeedback: true, mode: 'real', wind: true, shotCamera: true, sgMapBefore: false })
+    saveSettings({ holdFeedback: true, mode: 'real', wind: true, shotCamera: true, sgMapBefore: false, course: '' })
     const hole = course.holes[0]
     const client = fakeClient()
     client.hit.mockResolvedValueOnce(outcomeTo(0, 250) as never).mockResolvedValueOnce(sinkPutt(hole) as never)
@@ -506,7 +506,7 @@ describe('Play strokes-gained map', () => {
   })
 
   it('with the setting on, shows the map before the first shot, without a result label', async () => {
-    saveSettings({ ...defaultSettings(), sgMapBefore: true })
+    saveSettings({ ...defaultSettings(), sgMapBefore: true, course: '' })
     const { view } = await ready(gridClient())
     await waitFor(() => expect(view.container.querySelector('g.sg-overlay')).toBeTruthy())
     expect(view.container.querySelector('g.sg-finish')).toBeNull()
@@ -514,7 +514,7 @@ describe('Play strokes-gained map', () => {
   })
 
   it('keeps the same before-shot overlay while the aim moves', async () => {
-    saveSettings({ ...defaultSettings(), sgMapBefore: true })
+    saveSettings({ ...defaultSettings(), sgMapBefore: true, course: '' })
     const { svg, view } = await ready(gridClient())
     await waitFor(() => expect(view.container.querySelector('g.sg-overlay')).toBeTruthy())
     const d = () => view.container.querySelector('g.sg-overlay path')!.getAttribute('d')
@@ -711,7 +711,7 @@ describe('Play with the shot camera', () => {
   })
 
   it('with hold feedback on, the last hole goes card, then review, then summary', async () => {
-    saveSettings({ holdFeedback: true, mode: 'real', wind: true, shotCamera: true, sgMapBefore: false })
+    saveSettings({ holdFeedback: true, mode: 'real', wind: true, shotCamera: true, sgMapBefore: false, course: '' })
     const last = course.holes[17]
     saveActiveRound({ ...newRound(course, profile, 4242), holeIndex: 17, ball: { pos: last.tee, surface: 'tee' } })
     const client = fakeClient()
@@ -902,7 +902,7 @@ describe('Play with the shot camera', () => {
   })
 
   it('never mounts the viewer with the camera off, and still ends the hole on the result card', async () => {
-    saveSettings({ holdFeedback: false, mode: 'real', wind: true, shotCamera: false, sgMapBefore: false })
+    saveSettings({ holdFeedback: false, mode: 'real', wind: true, shotCamera: false, sgMapBefore: false, course: '' })
     const hole = course.holes[0]
     const client = fakeClient()
     client.hit.mockResolvedValue(outcomeTo(hole.pin.x, hole.pin.y, { putts: 1 }) as never)
