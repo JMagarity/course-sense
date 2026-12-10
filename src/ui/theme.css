@@ -167,3 +167,8 @@ button.worst { width: 100%; text-align: left; border: 0; border-radius: 0; paddi
 .stroke-head .num { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
 .stroke-best { margin: 0.1rem 0 0; font-size: 0.9em; }
 .hole-sg { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* 3D aiming view near the green, and the switch between it and the map */
+.aim-view-wrap { position: relative; height: min(60vh, 560px); }
+@media (min-width: 900px) { .aim-view-wrap { height: min(78vh, 760px); } }
+.view-toggle { position: absolute; right: 0.5rem; bottom: 0.5rem; z-index: 2; padding: 0.3rem 0.7rem; background: var(--paper); border: 1px solid var(--rule); font: inherit; font-size: 0.9rem; cursor: pointer; }

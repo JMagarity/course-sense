@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentTyp
 import { cosmeticSeed, flightPlan, type FlightPlan } from '../../anim/flightPlan'
 import { puttPlan, type PuttPlan } from '../../anim/puttPlan'
 import { loadCourse } from '../../course/course'
-import { dist } from '../../engine/geometry'
+import { dist, distToSurface } from '../../engine/geometry'
 import { buildBag } from '../../engine/player'
 import { acknowledgeHole, applyShot, MAX_HOLE_STROKES, roundWind, type RoundState, type ShotRecord } from '../../engine/round'
 import type { Wind } from '../../engine/wind'
@@ -11,6 +11,7 @@ import { sgBand, sgBandToPin, sgDisplay, sgReach, strokesGained, strokesGainedMa
 import { valueAt, type ValueGrid } from '../../engine/valueGrid'
 import type { Hole, ShotInput, Surface, Vec2 } from '../../engine/types'
 import type { ShotViewerProps, UnsupportedReason } from '../../scene3d/ShotViewer'
+import type { AimViewProps } from '../../scene3d/AimView'
 import { loadActiveRound, loadSettings, saveActiveRound } from '../../storage'
 import type { EngineClient } from '../../worker/engineClient'
 import { ClubPicker, type ClubChoice, type ClubOption } from '../components/ClubPicker'
@@ -39,6 +40,8 @@ type Props = {
   renderFeedback?: (p: FeedbackSlotProps) => ReactNode
   /** The 3D shot camera (default: the lazily loaded ShotViewer); tests pass a fake. */
   viewer?: ComponentType<ShotViewerProps>
+  /** The 3D aiming view near the green (default: the lazily loaded AimView); tests pass a fake. */
+  aimViewer?: ComponentType<AimViewProps>
 }
 
 const FLIGHT_MS = 1100
@@ -59,13 +62,26 @@ function ViewerUnavailable({ onUnsupported }: ShotViewerProps) {
 const LazyShotViewer = lazy<ComponentType<ShotViewerProps>>(() =>
   import('../../scene3d/ShotViewer').catch(() => ({ default: ViewerUnavailable })))
 
+/** Stands in when the aiming view's chunk can't be loaded: the map takes over. */
+function AimViewUnavailable({ onUnsupported }: AimViewProps) {
+  useEffect(() => { onUnsupported() }, [onUnsupported])
+  return null
+}
+const LazyAimView = lazy<ComponentType<AimViewProps>>(() =>
+  import('../../scene3d/AimView').catch(() => ({ default: AimViewUnavailable })))
+
+/** Within this many yards of the green's edge (off the green) the aim is set in 3D. */
+export const AIM3D_RANGE = 20
+/** The aiming view failed on this device: the map for the rest of the session (until reload). */
+let aim3dUnavailable = false
+
 /** The camera failed on this device: off for the rest of the session (until reload). */
 let cameraUnavailable = false
 /** Shots in a row the viewer judged too slow; this many turn the camera off for the session. */
 let slowStreak = 0
 const SLOW_SHOTS_OFF = 2
 /** Test hook: forget a session's camera failure and slow shots. */
-export function resetShotCameraSession(): void { cameraUnavailable = false; slowStreak = 0 }
+export function resetShotCameraSession(): void { cameraUnavailable = false; slowStreak = 0; aim3dUnavailable = false }
 
 export const CAMERA_OFF_NOTE = "Shot camera isn't available on this device; turned off."
 export const CAMERA_SLOW_NOTE = 'Shot camera was too slow on this device; turned off.'
@@ -106,7 +122,7 @@ function defaultFeedback({ record, hold }: FeedbackSlotProps): ReactNode {
   return <FeedbackCard grade={record.grade} hole={course.holes[record.hole]} from={record.from.pos} />
 }
 
-export function Play({ client, onExit, animate = true, renderFeedback = defaultFeedback, viewer: Viewer = LazyShotViewer }: Props) {
+export function Play({ client, onExit, animate = true, renderFeedback = defaultFeedback, viewer: Viewer = LazyShotViewer, aimViewer: AimViewer = LazyAimView }: Props) {
   const [round, setRound] = useState<RoundState | null>(() => loadActiveRound())
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -126,6 +142,9 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
   const [cameraOn, setCameraOn] = useState(() => settings.shotCamera && !cameraUnavailable)
   const [cameraNote, setCameraNote] = useState<string | null>(null)
   const [camera, setCamera] = useState<Camera | null>(null)
+  const [aim3dOff, setAim3dOff] = useState(() => aim3dUnavailable)
+  /** The view the player picked near the green, for one stroke ("hole:strokes"); any other stroke starts afresh. */
+  const [viewPick, setViewPick] = useState<{ at: string; view: 'map' | '3d' } | null>(null)
   const initRef = useRef<Promise<void> | null>(null)
   /** A shot is between Hit and its result: a second tap is ignored even before React re-renders. */
   const hitting = useRef(false)
@@ -256,6 +275,12 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
   if (round.finished) return <Summary round={round} course={course} onDone={onExit} />
 
   const toPin = dist(ball.pos, hole.pin)
+  // Near the green (off it), aiming moves to 3D once a club is picked, so the after-shot map is seen first.
+  const strokeKey = `${holeIndex}:${round.holeStrokes}`
+  const near = ball.surface !== 'green' && distToSurface(hole, ball.pos, 'green') <= AIM3D_RANGE
+  const can3D = near && !aim3dOff && !cameraUnavailable && !camera && !flight
+  const picked = viewPick?.at === strokeKey ? viewPick.view : null
+  const show3D = can3D && (picked ? picked === '3d' : choice !== null || !sgAfter)
   const valid = choice && options.some(o => o.club === choice.club && o.swings.includes(choice.swing))
   const sel = valid ? choice : null
   const selClub = sel ? ctx.bag.clubs.find(c => c.id === sel.club) : undefined
@@ -264,6 +289,11 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
   const ring = sel && selClub
     ? carryForLie(selClub, sel.swing, ball.surface, aim ? dist(ball.pos, aim) : 0)
     : undefined
+
+  function onAim3dUnsupported() {
+    aim3dUnavailable = true
+    setAim3dOff(true)
+  }
 
   function closeCamera() {
     cameraKey.current = 0
@@ -372,12 +402,24 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
                 onDone={() => onCameraDone(camera.key)} onUnsupported={(reason) => onCameraUnsupported(camera.key, reason)} />
             </Suspense>
           </div>
+        ) : show3D ? (
+          <div className="aim-view-wrap">
+            <Suspense fallback={<div className="shot-camera-loading" aria-hidden="true" />}>
+              <AimViewer hole={hole} ball={ball.pos} aim={aim} carry={ring} onAim={setAim} onUnsupported={onAim3dUnsupported} />
+            </Suspense>
+            {round.wind && <WindIndicator wind={wind} holeUp={0} />}
+          </div>
         ) : (
           <>
             <HoleMap hole={hole} ball={ball} aim={aim} onAim={setAim} flight={flight} carry={ring} sg={sgView ?? undefined} />
             {sgView && <SgLegend />}
             {round.wind && <WindIndicator wind={wind} holeUp={0} />}
           </>
+        )}
+        {can3D && (
+          <button type="button" className="view-toggle" onClick={() => setViewPick({ at: strokeKey, view: show3D ? 'map' : '3d' })}>
+            {show3D ? 'Map' : '3D view'}
+          </button>
         )}
       </div>
       <div className="play-panel stack">
@@ -395,7 +437,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
         )}
         <ClubPicker options={options} value={sel} onChange={setChoice} disabled={busy || playing}
           swingCarry={shortSwing && !aim ? undefined : ring} toPin={toPin} />
-        {!aim && <p className="muted aim-hint">Tap the map to set your aim.</p>}
+        {!aim && <p className="muted aim-hint">{show3D ? 'Tap the ground to set your aim.' : 'Tap the map to set your aim.'}</p>}
         <button className="primary" disabled={!aim || !sel || busy || loading || playing} onClick={onHit}>Hit</button>
         {last && !playing && (
           <div className="result">

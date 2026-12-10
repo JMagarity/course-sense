@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useEffect } from 'react'
 import { Play, resetShotCameraSession, type PlayClient } from './Play'
 import type { ShotViewerProps } from '../../scene3d/ShotViewer'
+import type { AimViewProps } from '../../scene3d/AimView'
+import { distToSurface, surfaceAt } from '../../engine/geometry'
 import { HoleMap, screenToYards } from '../components/HoleMap'
 import { loadCourse } from '../../course/course'
 import { applyShot, newRound, roundWind, type RoundState, type ShotRecord } from '../../engine/round'
@@ -121,9 +123,12 @@ describe('Play', () => {
   async function ready(client: PlayClient) {
     const view = render(<Play client={client} onExit={() => {}} animate={false} />)
     await waitFor(() => expect(screen.queryByText(/walking to the tee/i)).toBeNull())
-    const svg = view.container.querySelector('svg')!
-    const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
-    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: vb[2], height: vb[3] } as DOMRect)
+    // Near the green with no shot yet the 3D aiming view opens instead of the map: no svg then.
+    const svg = view.container.querySelector('svg.holemap') as SVGSVGElement
+    if (svg) {
+      const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
+      vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: vb[2], height: vb[3] } as DOMRect)
+    }
     return { svg, view }
   }
 
@@ -919,5 +924,124 @@ describe('Play with the shot camera', () => {
     await aimAndHit(view.container)
     expect(v.state.mounts).toBe(0)
     expect(screen.getByRole('button', { name: /next hole/i })).toBeTruthy()
+  })
+})
+
+describe('Play: 3D aiming view near the green', () => {
+  const hole = course.holes[0]
+  /** A fairway or rough spot on the tee-pin line, `yd` from the green's edge. */
+  function spotFromGreen(yd: number) {
+    const d = Math.hypot(hole.pin.x - hole.tee.x, hole.pin.y - hole.tee.y)
+    const ux = (hole.tee.x - hole.pin.x) / d, uy = (hole.tee.y - hole.pin.y) / d
+    for (let t = 0; t < d; t += 0.25) {
+      const p = { x: hole.pin.x + ux * t, y: hole.pin.y + uy * t }
+      if (distToSurface(hole, p, 'green') >= yd) return { pos: p, surface: surfaceAt(hole, p) }
+    }
+    throw new Error('no spot')
+  }
+  /** Every shot finishes at `end`, with the grid loaded so the after-shot map shows. */
+  function nearClient(end = spotFromGreen(10)) {
+    const o = outcomeTo(end.pos.x, end.pos.y)
+    const out: HitOutcome = { ...o, result: { ...o.result, end }, grade: { ...o.grade, strokesGained: 0.1 } }
+    return {
+      init: vi.fn(async () => {}),
+      loadHole: vi.fn(async (i: number) => syntheticGrid(i)),
+      hit: vi.fn(async (_b: unknown, _s: unknown, _stroke?: number) => out),
+    } satisfies PlayClient
+  }
+  function fakeAimViewer() {
+    const state: { props: AimViewProps | null; mounts: number } = { props: null, mounts: 0 }
+    function AimViewer(props: AimViewProps) {
+      state.props = props
+      useEffect(() => { state.mounts++ }, [])
+      return <div data-testid="fake-aim-view" />
+    }
+    return { state, AimViewer }
+  }
+  const mapSvg = () => document.querySelector('svg.holemap') as SVGSVGElement | null
+  async function start(client: PlayClient, a: ReturnType<typeof fakeAimViewer>) {
+    render(<Play client={client} onExit={() => {}} animate={false} aimViewer={a.AimViewer} />)
+    await waitFor(() => expect(screen.queryByText(/walking to the tee/i)).toBeNull())
+  }
+  async function hitFromMap() {
+    const svg = mapSvg()!
+    const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: vb[2], height: vb[3] } as DOMRect)
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
+    await waitFor(() => expect(screen.getByTestId('stroke').textContent).toBe('2'))
+  }
+
+  it('after a shot near the green: the map first, 3D once a club is picked, and Map / 3D view switch', async () => {
+    const a = fakeAimViewer()
+    await start(nearClient(), a)
+    expect(screen.queryByRole('button', { name: '3D view' })).toBeNull()
+    await hitFromMap()
+    expect(mapSvg()).toBeTruthy()
+    expect(screen.queryByTestId('fake-aim-view')).toBeNull()
+    expect(screen.getByRole('button', { name: '3D view' })).toBeTruthy()
+    pickClub(/^SW/)
+    expect(screen.getByTestId('fake-aim-view')).toBeTruthy()
+    expect(mapSvg()).toBeNull()
+    expect(screen.getByText('Tap the ground to set your aim.')).toBeTruthy()
+    expect(a.state.props!.ball).toEqual(spotFromGreen(10).pos)
+    act(() => a.state.props!.onAim({ x: hole.pin.x, y: hole.pin.y }))
+    expect(screen.getByTestId('to-mark').textContent).toMatch(/^\d+ yd$/)
+    expect(a.state.props!.aim).toEqual({ x: hole.pin.x, y: hole.pin.y })
+    expect(a.state.props!.carry).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Map' }))
+    expect(mapSvg()).toBeTruthy()
+    expect(screen.queryByTestId('fake-aim-view')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '3D view' }))
+    expect(screen.getByTestId('fake-aim-view')).toBeTruthy()
+  })
+
+  it('"3D view" works before a club is picked', async () => {
+    const a = fakeAimViewer()
+    await start(nearClient(), a)
+    await hitFromMap()
+    fireEvent.click(screen.getByRole('button', { name: '3D view' }))
+    expect(screen.getByTestId('fake-aim-view')).toBeTruthy()
+  })
+
+  it('far from the green: no 3D view and no switch, club or not', async () => {
+    const a = fakeAimViewer()
+    await start(nearClient(spotFromGreen(60)), a)
+    await hitFromMap()
+    pickClub(/^SW/)
+    expect(screen.queryByTestId('fake-aim-view')).toBeNull()
+    expect(screen.queryByRole('button', { name: /3D view|^Map$/ })).toBeNull()
+  })
+
+  it('Map holds for that stroke only: the next stroke near the green opens 3D again with a club', async () => {
+    const a = fakeAimViewer()
+    await start(nearClient(), a)
+    await hitFromMap()
+    pickClub(/^SW/)
+    fireEvent.click(screen.getByRole('button', { name: 'Map' }))
+    // Hit again from the map, landing near the green once more.
+    fireEvent.click(mapSvg()!, { clientX: 50, clientY: 50 })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
+    await waitFor(() => expect(screen.getByTestId('stroke').textContent).toBe('3'))
+    expect(mapSvg()).toBeTruthy()
+    pickClub(/^SW/)
+    expect(screen.getByTestId('fake-aim-view')).toBeTruthy()
+  })
+
+  it('a 3D view that cannot run gives the map and no switch, for the rest of the session', async () => {
+    const a = fakeAimViewer()
+    await start(nearClient(), a)
+    await hitFromMap()
+    pickClub(/^SW/)
+    act(() => a.state.props!.onUnsupported())
+    expect(mapSvg()).toBeTruthy()
+    expect(screen.queryByTestId('fake-aim-view')).toBeNull()
+    expect(screen.queryByRole('button', { name: /3D view|^Map$/ })).toBeNull()
+    cleanup()
+    const b = fakeAimViewer()
+    await start(nearClient(), b)
+    expect(screen.queryByTestId('fake-aim-view')).toBeNull()
+    expect(screen.queryByRole('button', { name: '3D view' })).toBeNull()
   })
 })
