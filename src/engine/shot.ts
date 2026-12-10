@@ -35,6 +35,11 @@ const SHORT_RANGE: Partial<Record<Swing, [number, number]>> = {
 }
 /** Fraction of the carry that a short-game shot rolls on a firm surface (my call). */
 const SHORT_ROLL_FRACTION: Record<string, number> = { chip: 0.25, pitch: 0.1, lob: 0 }
+/**
+ * Sideways scatter of a short-game shot relative to its distance scatter. A chip's miss is mostly
+ * distance: at 18 hcp from the rough a 20 yd chip has ~7.6 yd of distance SD but only ~2.7 yd sideways.
+ */
+const SHORT_LAT_SCALE = 0.45
 /** Base chunk/skull chance of a short-game shot (my call), before lie, pressure and learning mode. */
 const SHORT_MISHIT_BASE = 0.03
 
@@ -167,14 +172,14 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
     // Dispersion is a % of shot length, in yards, for both distance and line.
     const sdYds = (bag.shortGameSdPct / 100) * carryTarget * pressure
     distSdYds = sdYds * lie.distSd
-    latSdRad = Math.atan2(sdYds * lie.latSd, carryTarget)
+    latSdRad = Math.atan2(sdYds * lie.latSd * SHORT_LAT_SCALE, carryTarget)
     const modeMult = bag.mode === 'learning' ? 0.75 : 1
     mishitProb = SHORT_MISHIT_BASE * modeMult * lie.mishit * pressure
     const wedge = wedgeShort(shot.club)
     rollYds = carryTarget * SHORT_ROLL_FRACTION[shot.swing] * wedge.roll
     if (from.surface === 'rough' || from.surface === 'deep_rough') {
       distSdYds *= wedge.roughSpread
-      latSdRad = Math.atan2(sdYds * lie.latSd * wedge.roughSpread, carryTarget)
+      latSdRad = Math.atan2(sdYds * lie.latSd * wedge.roughSpread * SHORT_LAT_SCALE, carryTarget)
     }
     surfaceRoll = shortRollFactor
     mishitLatMult = 1

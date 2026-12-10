@@ -122,6 +122,29 @@ describe('simulateShot: lies', () => {
   })
 })
 
+describe('simulateShot: chip scatter', () => {
+  // 18 hcp, SW chip of 20 yd from the rough, straight up +y, over many seeds.
+  const ctx = ctxFor(openFairwayHole, 18)
+  const pos: Vec2 = { x: 0, y: 235 }
+  const shot: ShotInput = { club: 'SW', swing: 'chip', aim: { x: 0, y: 255 } }
+  const rs = Array.from({ length: 4000 }, (_, i) =>
+    simulateShot(ctx, { pos, surface: 'rough' }, shot, makeRng(1000 + i)))
+  const lat = rs.map(r => r.carryPoint.x - pos.x)
+  const along = rs.map(r => dist(pos, r.carryPoint))
+
+  it('a 20 yd chip from the rough has a sideways SD of 2.5-3 yd', () => {
+    expect(sd(lat)).toBeGreaterThanOrEqual(2.5)
+    expect(sd(lat)).toBeLessThanOrEqual(3)
+  })
+
+  it('and the distance scatter is unchanged (pct of length x rough lie, plus the mishit tail)', () => {
+    // 18 hcp: 21% x 20 yd x 1.8 (rough distance SD) = 7.6 yd of carry noise; the 3% mishits add a little.
+    expect(sd(along)).toBeGreaterThan(7.2)
+    expect(sd(along)).toBeLessThan(8.6)
+    expect(Math.abs(mean(along) - 20 * 0.99)).toBeLessThan(1)
+  })
+})
+
 describe('simulateShot: scenarios', () => {
   it('deepRoughTreesHole, 18 hcp 5i at the green: >35% trees or mishit', () => {
     const ctx = ctxFor(deepRoughTreesHole, 18)
