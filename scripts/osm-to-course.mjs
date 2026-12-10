@@ -1,7 +1,9 @@
 // Converts an OpenStreetMap download of a golf course (the XML from api.openstreetmap.org/api/0.6/map
 // for the course's area) into Course Sense's course format.
 //
-//   node scripts/osm-to-course.mjs <map.osm> <out.json> "<Course name>"
+//   node scripts/osm-to-course.mjs <map.osm> <out.json> "<Course name>" [pars]
+//
+// pars (optional): pars the map lacks or gets wrong, from the scorecard, e.g. "6=4,7=4".
 //
 // Each hole comes from its `golf=hole` line (ref = number, par if tagged): the line's first point is
 // the tee, its last the pin. The hole is turned so the tee-to-pin line points up (+y) with the tee
@@ -11,7 +13,8 @@
 // Data © OpenStreetMap contributors, ODbL 1.0.
 import fs from 'node:fs'
 
-const [, , inPath, outPath, name] = process.argv
+const [, , inPath, outPath, name, parArg = ''] = process.argv
+const parOverride = Object.fromEntries(parArg.split(',').filter(Boolean).map(kv => kv.split('=').map(Number)))
 if (!inPath || !outPath || !name) {
   console.error('usage: node scripts/osm-to-course.mjs <map.osm> <out.json> "<Course name>"')
   process.exit(1)
@@ -185,7 +188,7 @@ for (const line of holeLines.sort((a, b) => +a.tags.ref - +b.tags.ref)) {
   }
   areas.sort((a, b) => ORDER.indexOf(a.surface) - ORDER.indexOf(b.surface))
   const len = Math.hypot(pin.x, pin.y)
-  let par = +line.tags.par
+  let par = parOverride[number] ?? +line.tags.par
   if (![3, 4, 5].includes(par)) {
     par = len <= 250 ? 3 : len <= 480 ? 4 : 5
     notes.push(`hole ${number}: par not mapped; ${par} from its ${Math.round(len)} yd`)
