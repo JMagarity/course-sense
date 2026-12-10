@@ -207,7 +207,18 @@ describe('Play', () => {
     pickClub()
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
     await waitFor(() => expect(document.querySelector('.result-line')).toBeTruthy())
-    expect(document.querySelector('.result-line')!.textContent).toMatch(/^Mishit, 35% distance. Finished in the/)
+    expect(document.querySelector('.result-line')!.textContent).toMatch(/^Mishit, 35% distance. Went \d+ yd \(\d+ carry\). Finished in the/)
+  })
+
+  it('says how far the shot went and carried, from the ball to where it stopped', async () => {
+    const tee = course.holes[0].tee
+    const carry = { x: tee.x, y: tee.y + 230 }, rest = { x: tee.x, y: tee.y + 250 }
+    const { svg } = await ready(fakeClient(outcomeTo(0, 250, { carryPoint: carry, rest })))
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
+    await waitFor(() => expect(document.querySelector('.result-line')).toBeTruthy())
+    expect(document.querySelector('.result-line')!.textContent).toMatch(/^Went 250 yd \(230 carry\). Finished in the/)
   })
 
   it('hits with the stroke count, bumps the stroke and saves the round', async () => {

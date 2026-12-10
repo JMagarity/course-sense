@@ -83,7 +83,10 @@ function describeLanding(record: ShotRecord, pin: Vec2): string {
   const { result } = record
   const mishit = result.events.includes('mishit') && result.mishitFraction !== undefined
     ? `Mishit, ${Math.round(result.mishitFraction * 100)}% distance. ` : ''
-  return mishit + describeEnd(record, pin)
+  // How far the ball went to where it stopped (before any relief), and how far of that was in the air.
+  const from = record.from.pos
+  const went = `Went ${Math.round(dist(from, result.rest))} yd (${Math.round(dist(from, result.carryPoint))} carry). `
+  return mishit + went + describeEnd(record, pin)
 }
 
 function describeEnd(record: ShotRecord, pin: Vec2): string {
