@@ -285,7 +285,9 @@ describe('Play', () => {
     // The result card comes first, without the held cards; Next hole opens the review.
     await waitFor(() => expect(screen.getByRole('button', { name: /next hole/i })).toBeTruthy())
     expect(screen.getByText(/^1 putt · 3 /)).toBeTruthy()
-    expect(screen.queryByText(/^Best play./)).toBeNull()
+    // The hole's strokes are listed, but not the held feedback cards themselves.
+    expect(screen.getByRole('list', { name: 'Strokes' })).toBeTruthy()
+    expect(screen.queryByText(/^Best play:/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /next hole/i }))
     expect(screen.getByText(/hole 1 complete/i)).toBeTruthy()
     expect(screen.getByText('Shot 1 of 2')).toBeTruthy()

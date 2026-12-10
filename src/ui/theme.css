@@ -158,3 +158,12 @@ button.worst { width: 100%; text-align: left; border: 0; border-radius: 0; paddi
 .sg-legend { position: absolute; left: 0.5rem; bottom: 0.5rem; padding: 0.25rem 0.5rem 0.3rem; background: var(--paper); border: 1px solid var(--rule); font-size: 0.72rem; color: var(--ink-soft); pointer-events: none; }
 .sg-legend-bar { height: 0.45rem; margin-bottom: 0.2rem; border: 1px solid var(--rule); background: linear-gradient(90deg, var(--sg-loss), transparent 50%, var(--sg-gain)); }
 .sg-legend-scale { display: flex; justify-content: space-between; gap: 0.9rem; font-variant-numeric: tabular-nums; }
+
+/* End-of-hole strokes: one row per stroke, its strokes gained on the right. */
+.strokes { list-style: none; margin: 0; padding: 0; }
+.stroke { padding: 0.4rem 0; border-bottom: 1px solid var(--rule); }
+.stroke:last-child { border-bottom: 0; }
+.stroke-head { display: flex; justify-content: space-between; gap: 0.75rem; align-items: baseline; }
+.stroke-head .num { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+.stroke-best { margin: 0.1rem 0 0; font-size: 0.9em; }
+.hole-sg { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }

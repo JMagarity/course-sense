@@ -246,8 +246,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
     }
     return (
       <HoleResultCard round={round} holeIndex={ended.holeIndex} putts={endRecord?.result.putts}
-        last={round.finished} onNext={onNext}
-        feedback={hold || !endRecord ? null : renderFeedback({ record: endRecord, round, hold: false })} />
+        last={round.finished} onNext={onNext} />
     )
   }
 

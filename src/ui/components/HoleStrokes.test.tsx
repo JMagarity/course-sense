@@ -1,0 +1,88 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, render, screen, within } from '@testing-library/react'
+import { HoleStrokes, strokeRows } from './HoleStrokes'
+import { OPEN_FAIRWAY_BALL, openFairwayHole as hole } from '../../course/fixtures'
+import type { OptionEval } from '../../engine/evaluate'
+import type { ShotRecord } from '../../engine/round'
+import type { ShotEvent } from '../../engine/shot'
+
+afterEach(cleanup)
+
+const opt = (shot: OptionEval['shot'], value: number): OptionEval => ({ shot, value, pPenalty: 0, pGreen: 0 })
+const punch = opt({ club: '7i', swing: 'punch', aim: { x: 0, y: 300 } }, 4.6)
+const five = opt({ club: '5i', swing: 'full', aim: hole.pin }, 5.3)
+const chip = opt({ club: 'SW', swing: 'chip', aim: hole.pin }, 2.4)
+
+/**
+ * A shot from `before` expected strokes to `after`, with `penalty` strokes: its strokes gained is
+ * before - (1 + penalty + after), and execution chosen.value - (1 + penalty + after).
+ */
+function rec(chosen: OptionEval, best: OptionEval, before: number, after: number,
+  o: { penalty?: number; putts?: number; events?: ShotEvent[]; legacy?: boolean } = {}): ShotRecord {
+  const penalty = o.penalty ?? 0
+  const strokesGained = before - (1 + penalty + after)
+  return {
+    hole: 0, from: OPEN_FAIRWAY_BALL, shot: chosen.shot, category: 'approach',
+    result: { end: OPEN_FAIRWAY_BALL, penalty, carryPoint: hole.pin, rest: hole.pin, path: [], events: o.events ?? [], putts: o.putts },
+    grade: {
+      chosen, best, top3: [best], decisionCost: Math.max(0, chosen.value - best.value),
+      execution: chosen.value - (1 + penalty + after), ...(o.legacy ? {} : { strokesGained }),
+    },
+  }
+}
+
+describe('strokeRows', () => {
+  // Shot 1: 5-iron from 5.0 (best punch 4.6) into the water, 1 penalty, to 3.4: SG 5.0 - 5.4 = -0.40.
+  // Shot 3 (after the penalty): chip from 3.4 (best) to the green, 1.8 putts expected: SG 3.4 - 2.8 = +0.60.
+  // 2 putts: 1.8 - 2 = -0.20. Total -0.40 + 0.60 - 0.20 = 0.00 = 5.0 - 5 strokes.
+  const records = [
+    rec(five, punch, 5.0, 3.4, { penalty: 1, events: ['water'] }),
+    rec(chip, chip, 3.4, 1.8, { putts: 2 }),
+  ]
+
+  it('numbers strokes past penalties, gives each shot its strokes gained, and the putts theirs', () => {
+    const { rows, putts, total } = strokeRows(records, hole)
+    expect(rows.map(r => r.stroke)).toEqual([1, 3])
+    expect(rows[0].sg).toBeCloseTo(-0.4)
+    expect(rows[0].tags).toEqual(['Water'])
+    expect(rows[0].best?.expSG).toBeCloseTo(0.4)
+    expect(rows[0].best?.yoursExpSG).toBeCloseTo(-0.3)
+    expect(rows[1].sg).toBeCloseTo(0.6)
+    expect(rows[1].best).toBeNull()
+    expect(putts?.putts).toBe(2)
+    expect(putts?.expected).toBeCloseTo(1.8)
+    expect(putts?.sg).toBeCloseTo(-0.2)
+    expect(total).toBeCloseTo(0)
+  })
+
+  it('has no putts row when the hole ended without putting, and no total for a legacy shot', () => {
+    const { putts, total } = strokeRows([rec(five, punch, 5.0, 3.4, { legacy: true })], hole)
+    expect(putts).toBeNull()
+    expect(total).toBeUndefined()
+  })
+})
+
+describe('HoleStrokes', () => {
+  it('shows each stroke with its strokes gained, the best option against yours, and the putts', () => {
+    render(<HoleStrokes records={[
+      rec(five, punch, 5.0, 3.4, { penalty: 1, events: ['mishit', 'water'] }),
+      rec(chip, chip, 3.4, 1.8, { putts: 2 }),
+    ]} hole={hole} />)
+    const items = within(screen.getByRole('list', { name: 'Strokes' })).getAllByRole('listitem')
+    expect(items).toHaveLength(3)
+    expect(items[0].textContent).toContain('1. 5-iron, full, at the pin · Mishit · Water')
+    expect(within(items[0]).getByText('−0.40')).toBeTruthy()
+    expect(within(items[0]).getByText('Best: Punch out to the fairway, +0.40 exp · yours −0.30 exp')).toBeTruthy()
+    expect(items[1].textContent).toContain('3. ')
+    expect(within(items[1]).getByText('Best play ✓')).toBeTruthy()
+    expect(within(items[1]).getByText('+0.60')).toBeTruthy()
+    expect(within(items[2]).getByText('Putts: 2 (1.8 expected)')).toBeTruthy()
+    expect(within(items[2]).getByText('−0.20')).toBeTruthy()
+  })
+
+  it('shows – and the best play without numbers for a shot saved before strokes gained', () => {
+    render(<HoleStrokes records={[rec(five, punch, 5.0, 3.4, { legacy: true })]} hole={hole} />)
+    expect(screen.getByText('–')).toBeTruthy()
+    expect(screen.getByText('Best: Punch out to the fairway')).toBeTruthy()
+  })
+})
