@@ -9,6 +9,7 @@ import { buildScene } from './buildScene'
 import { CAM_NEAR, CameraRig, makeTimeline, stateAt as timelineStateAt, unit, type State, type Timeline } from './cameraRig'
 import { BALL_MIN_PX, BALL_R, COLORS, FLAG_H, FLAG_MIN_PX, FOV } from './style'
 import { canUseWebGL } from './support'
+import { makeRenderer, type RendererLike } from './renderer'
 
 /**
  * Why the viewer gave up. 'unsupported': no WebGL or the renderer could not be made (a hard
@@ -28,26 +29,7 @@ export type ShotViewerProps = {
   onUnsupported: (reason: UnsupportedReason) => void
 }
 
-/** The slice of THREE.WebGLRenderer the viewer uses, so tests can supply a fake. */
-export type RendererLike = {
-  domElement: HTMLCanvasElement
-  shadowMap: { enabled: boolean; type: number }
-  setPixelRatio(n: number): void
-  setSize(w: number, h: number, updateStyle?: boolean): void
-  render(scene: THREE.Scene, camera: THREE.Camera): void
-  /** Compiles the scene's shaders up front (WebGLRenderer has it), so the first played frames are not the slow ones. */
-  compile?(scene: THREE.Scene, camera: THREE.Camera): unknown
-  forceContextLoss?(): void
-  dispose(): void
-}
-
-const defaultFactory = (): RendererLike => new THREE.WebGLRenderer({ antialias: true })
-let rendererFactory: () => RendererLike = defaultFactory
-
-/** Test hook: replace the renderer factory (pass null to restore WebGL). */
-export function setRendererFactory(f: (() => RendererLike) | null): void {
-  rendererFactory = f ?? defaultFactory
-}
+export { setRendererFactory, type RendererLike } from './renderer'
 
 const TRAIL_STEP = 0.03
 const TRAIL_MAX = 400
@@ -130,7 +112,7 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
 
     let renderer: RendererLike
     try {
-      renderer = rendererFactory()
+      renderer = makeRenderer()
     } catch {
       fireUnsupportedRef.current('unsupported')
       fireDoneRef.current()
