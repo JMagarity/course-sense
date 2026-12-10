@@ -14,9 +14,10 @@ export const SG_REACH_MARGIN = 15
 
 /**
  * Strokes gained by one shot: expected strokes before, minus what it cost (the stroke itself, any
- * penalty stroke) and what is still expected from where the ball is played next. For a ball that
- * finished on the green `after` is the putting expectation (valueAt). The shot grade's `execution`
- * is this same number with before = grade.chosen.value.
+ * penalty stroke) and what is still expected from where the ball is played next. Both expectations are
+ * the hole's own (valueAt on the value grid; on the green the putting expectation), so a spot is worth the
+ * same before and after a shot, and a hole's shots add up to valueAt(tee) - strokes taken. The shot
+ * grade's `strokesGained` is this number; its `execution` is not (that starts from chosen.value).
  */
 export function strokesGained(before: number, after: number, penalty = 0): number {
   return before - (1 + penalty + after)
@@ -53,7 +54,11 @@ const KIND: Partial<Record<Surface, HazardKind>> = { water: 'water', ob: 'ob' }
  *  - Water / OB cells: resolved by the shot engine's own relief (resolveRest): a penalty stroke, then the
  *    expectation from the drop spot (water) or from `from` again (OB), so they cost the extra stroke.
  */
-export function strokesGainedMap(ctx: SimContext, grid: ValueGrid, from: BallState, before: number, reach: number): SgMap {
+export function strokesGainedMap(
+  ctx: SimContext, grid: ValueGrid, from: BallState, before: number, reach: number,
+  /** Where the shot came to rest and its own strokes gained: that cell shows exactly the shot's number. */
+  finish?: { pos: Vec2; sg: number },
+): SgMap {
   const { hole } = ctx
   const { cols, rows, cell, origin } = grid
   const sg = new Float32Array(cols * rows).fill(NaN)
@@ -63,12 +68,15 @@ export function strokesGainedMap(ctx: SimContext, grid: ValueGrid, from: BallSta
   const r1 = Math.min(rows - 1, Math.ceil((from.pos.y + reach - origin.y) / cell))
   const c0 = Math.max(0, Math.floor((from.pos.x - reach - origin.x) / cell))
   const c1 = Math.min(cols - 1, Math.ceil((from.pos.x + reach - origin.x) / cell))
+  const fc = finish ? Math.floor((finish.pos.x - origin.x) / cell) : -1
+  const fr = finish ? Math.floor((finish.pos.y - origin.y) / cell) : -1
   for (let r = r0; r <= r1; r++) {
     for (let c = c0; c <= c1; c++) {
       const p = { x: origin.x + (c + 0.5) * cell, y: origin.y + (r + 0.5) * cell }
       if (dist(p, from.pos) > reach) continue
       const { end, penalty, event } = resolveRest(hole, from, p)
-      const v = strokesGained(before, valueAt(grid, ctx, end), penalty)
+      // The finish's cell shows the shot's own number (valued at the exact rest point, not the cell centre).
+      const v = finish && r === fr && c === fc ? finish.sg :strokesGained(before, valueAt(grid, ctx, end), penalty)
       const i = r * cols + c
       sg[i] = v
       if (!event) continue

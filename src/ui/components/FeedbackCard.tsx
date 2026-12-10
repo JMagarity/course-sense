@@ -19,7 +19,7 @@ export function FeedbackCard({ grade, hole, from }: Props) {
   return (
     <div className="feedback">
       <p className="feedback-line">{line}</p>
-      <p className="feedback-sg">Strokes gained: {fmtSG(grade.execution)}</p>
+      {grade.strokesGained !== undefined && <p className="feedback-sg">Strokes gained: {fmtSG(grade.strokesGained)}</p>}
       <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(o => !o)}>
         {open ? 'Hide details' : 'Details'}
       </button>

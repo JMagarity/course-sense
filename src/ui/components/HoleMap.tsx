@@ -79,7 +79,7 @@ type Props = {
 
 export function HoleMap({ hole, ball, aim, onAim, flight, carry, snapshot, sg }: Props) {
   // The frame ignores the aim so the map does not jump under a dragging finger.
-  const vb = frame(ball.pos, hole.pin, null, [...(snapshot ? [snapshot.chosen, snapshot.best] : []), ...(sg?.from ? [sg.from] : [])])
+  const vb = frame(ball.pos, hole.pin, null, [...(snapshot ? [snapshot.chosen, snapshot.best] : []), ...(sg?.from ? [sg.from] : []), ...(sg?.finish ? [sg.finish.pos] : [])])
   const sv = (p: Vec2) => `${p.x},${-p.y}`
   const unit = vb.w / 100 // sizes scale with the framed span
 

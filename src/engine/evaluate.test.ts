@@ -90,6 +90,38 @@ describe('gradeShot', () => {
     }
     expect(Math.abs(lhs / N - rhs / N)).toBeLessThan(0.01)
   }, 60_000)
+
+  it('strokesGained is valueAt(before) - (1 + penalty + valueAt(end)), and execution is left as it was', () => {
+    const opts = candidateOptions(ctx, ball, grid)
+    for (let k = 0; k < 4; k++) {
+      const chosen = opts[(k * 13) % opts.length]
+      const result = simulateShot(ctx, ball, chosen, makeRng(300 + k))
+      const g = gradeShot(ctx, grid, ball, chosen, result, makeRng(400 + k), 60)
+      const after = valueAt(grid, ctx, result.end)
+      expect(g.strokesGained).toBe(valueAt(grid, ctx, ball) - (1 + result.penalty + after))
+      expect(g.execution).toBe(g.chosen.value - (1 + result.penalty + after))
+      // Same rng draws as before the field existed: the grade is unchanged apart from it.
+      const again = gradeShot(ctx, grid, ball, chosen, result, makeRng(400 + k), 60)
+      expect(again).toEqual(g)
+    }
+  })
+
+  it('strokesGained adds up over a hole: valueAt(tee) - strokes taken to reach the last spot', () => {
+    const octx = ctxFor(openFairwayHole, 12)
+    const ogrid = buildValueGrid(octx, { seed: 2 })
+    let ball: BallState = OPEN_FAIRWAY_BALL
+    let sum = 0, strokes = 0
+    const start = valueAt(ogrid, octx, ball)
+    for (let k = 0; k < 4 && ball.surface !== 'green'; k++) {
+      const shot = bestOption(octx, ogrid, ball, makeRng(70 + k), 40).shot
+      const result = simulateShot(octx, ball, shot, makeRng(80 + k))
+      const g = gradeShot(octx, ogrid, ball, shot, result, makeRng(70 + k), 40)
+      sum += g.strokesGained!
+      strokes += 1 + result.penalty
+      ball = result.end
+    }
+    expect(sum).toBeCloseTo(start - strokes - valueAt(ogrid, octx, ball), 9)
+  })
 })
 
 describe('performance', () => {

@@ -10,9 +10,10 @@ import { windSpeed } from '../../engine/wind'
 import { defaultSettings, loadActiveRound, loadHistory, saveActiveRound, saveSettings } from '../../storage'
 import type { HitOutcome } from '../../worker/engineClient'
 import type { ShotResult } from '../../engine/shot'
-import type { PlayerProfile } from '../../engine/player'
+import { buildBag, type PlayerProfile } from '../../engine/player'
 import type { ShotGrade } from '../../engine/evaluate'
-import type { ValueGrid } from '../../engine/valueGrid'
+import { valueAt, type ValueGrid } from '../../engine/valueGrid'
+import { fmtSG } from '../format'
 
 const course = loadCourse()
 /** Taps the first club on offer: nothing is picked for the player. */
@@ -54,11 +55,11 @@ function syntheticGrid(holeIndex: number, cell = 10): ValueGrid {
   return { origin: { ...min }, cell, cols, rows, values, holeNumber: hole.number }
 }
 
-/** Like fakeClient, but loadHole hands back a grid and the shot's own strokes gained (its execution) is set. */
-function gridClient(execution = 0.15) {
+/** Like fakeClient, but loadHole hands back a grid and the shot's own strokes gained is set (execution differs). */
+function gridClient(strokesGained = 0.15) {
   const hole = course.holes[0]
   const o = outcomeTo(hole.tee.x, hole.tee.y + 250)
-  const out: HitOutcome = { ...o, grade: { ...o.grade, execution } }
+  const out: HitOutcome = { ...o, grade: { ...o.grade, execution: 0.9, strokesGained } }
   return {
     init: vi.fn(async () => {}),
     loadHole: vi.fn(async (i: number) => syntheticGrid(i)),
@@ -426,6 +427,20 @@ describe('Play strokes-gained map', () => {
     await hitOnce(svg)
     await waitFor(() => expect(screen.getByText('−0.30 SG')).toBeTruthy())
     expect(screen.getByText('Strokes gained: −0.30')).toBeTruthy()
+  })
+
+  it('measures from the hole\'s expectation at the ball (valueAt), not the chosen play\'s value', async () => {
+    const client = gridClient()
+    const o = await client.hit(null, null)
+    const { strokesGained: _sg, ...graded } = o.grade // a grade saved before strokesGained existed
+    client.hit.mockResolvedValue({ ...o, grade: graded })
+    const { svg } = await ready(client)
+    await hitOnce(svg)
+    const hole = course.holes[0]
+    const grid = syntheticGrid(0)
+    const ctx = { hole, bag: buildBag(profile), pressure: 1 }
+    const sg = valueAt(grid, ctx, { pos: hole.tee, surface: 'tee' }) - 1 - valueAt(grid, ctx, o.result.end)
+    await waitFor(() => expect(screen.getByText(`${fmtSG(sg)} SG`)).toBeTruthy())
   })
 
   it('shows no map when the engine sent no grid', async () => {

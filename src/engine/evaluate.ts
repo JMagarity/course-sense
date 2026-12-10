@@ -5,6 +5,7 @@ import { simulateShot, type ShotResult, type SimContext } from './shot'
 import { makeRng, type Rng } from './rng'
 import { AntitheticRng, valueAt, type ValueGrid } from './valueGrid'
 import { candidateOptions } from './options'
+import { strokesGained } from './strokesGained'
 
 export type OptionEval = { shot: ShotInput; value: number; pPenalty: number; pGreen: number }
 
@@ -17,6 +18,13 @@ export type ShotGrade = {
   decisionCost: number
   /** chosen.value - (1 + penalty + valueAt(end)): strokes gained by how the shot came off. */
   execution: number
+  /**
+   * The shot's strokes gained: valueAt(before) - (1 + penalty + valueAt(end)), the hole's own expectation
+   * from the ball before and after, the same baseline as the strokes-gained map. Shot by shot these add
+   * up over a hole to valueAt(tee) - strokes taken. Unlike `execution` it includes the choice of play.
+   * Optional: grades saved before it existed lack it.
+   */
+  strokesGained?: number
 }
 
 /** Samples per candidate in the screening stage. */
@@ -119,6 +127,7 @@ export function bestOption(ctx: SimContext, grid: ValueGrid, ball: BallState, rn
  *    is about where it finished; putting luck is separate.
  * So execution - decisionCost = best.value - (1 + penalty + valueAt(end)) exactly, shot by shot:
  * the two parts add up to strokes gained against the best play.
+ *  - strokesGained = valueAt(ball) - (1 + penalty + valueAt(end)) (see ShotGrade): no simulation, no rng draw.
  */
 export function gradeShot(
   ctx: SimContext, grid: ValueGrid, ball: BallState, chosenShot: ShotInput, result: ShotResult, rng: Rng, n = 400,
@@ -131,8 +140,10 @@ export function gradeShot(
   }
   const best = pool[0]
   const decisionCost = Math.max(0, chosen.value - best.value)
-  const execution = chosen.value - (1 + result.penalty + valueAt(grid, ctx, result.end))
-  return { chosen, best, top3: pool.slice(0, 3), decisionCost, execution }
+  const after = valueAt(grid, ctx, result.end)
+  const execution = chosen.value - (1 + result.penalty + after)
+  const sg = strokesGained(valueAt(grid, ctx, ball), after, result.penalty)
+  return { chosen, best, top3: pool.slice(0, 3), decisionCost, execution, strokesGained: sg }
 }
 
 function sameShot(a: ShotInput, b: ShotInput): boolean {

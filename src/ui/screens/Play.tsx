@@ -7,7 +7,7 @@ import { buildBag } from '../../engine/player'
 import { acknowledgeHole, applyShot, MAX_HOLE_STROKES, roundWind, type RoundState, type ShotRecord } from '../../engine/round'
 import type { Wind } from '../../engine/wind'
 import { allowedSwings, carryForLie, type SimContext } from '../../engine/shot'
-import { sgReach, strokesGainedMap } from '../../engine/strokesGained'
+import { sgReach, strokesGained, strokesGainedMap } from '../../engine/strokesGained'
 import { valueAt, type ValueGrid } from '../../engine/valueGrid'
 import type { Hole, ShotInput, Surface, Vec2 } from '../../engine/types'
 import type { ShotViewerProps, UnsupportedReason } from '../../scene3d/ShotViewer'
@@ -176,10 +176,6 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
     () => (profile ? { hole, bag: buildBag(profile), pressure: 1, wind } : null),
     [hole, profile, wind],
   )
-  // Bearing (0 is +y) of the aim, or of the pin before one is set.
-  const bx = ball ? (aim ?? hole.pin).x - ball.pos.x : 0
-  const by = ball ? (aim ?? hole.pin).y - ball.pos.y : 1
-  const aimBearing = Math.atan2(bx, by)
   const options = useMemo<ClubOption[]>(() => {
     if (!ctx || !ball) return []
     return ctx.bag.clubs.flatMap(c => {
@@ -189,16 +185,22 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
         club: c.id, swings, carryForLie: carryForLie(c, 'full', ball.surface),
       }] : []
     })
-  }, [ctx, ball, aimBearing, wind])
+  }, [ctx, ball])
 
-  // Strokes-gained colouring. After a shot: the cells that shot could have reached, against the expected
-  // strokes it was graded from (the same baseline as its own "Strokes gained"). Before a shot (a setting):
-  // from the ball's spot with the longest club. Each is worked out once per shot or position, not per aim move.
+  // Strokes-gained colouring, always against the hole's own expectation from where the shot was played
+  // (valueAt), the same baseline before and after a shot and for the shot's own "Strokes gained".
+  // After a shot: the cells that shot could have reached; its finish (where it physically stopped, so in
+  // the water or out of bounds for a penalty) carries its own number. Before a shot (a setting): from the
+  // ball's spot with the longest club. Each is worked out once per shot or position, not per aim move.
   const gridNow = holeGrid && holeGrid.holeIndex === holeIndex ? holeGrid.grid : null
   const sgAfter = useMemo(() => {
     if (!ctx || !gridNow || !last || last.hole !== holeIndex || hold) return null
-    const map = strokesGainedMap(ctx, gridNow, last.from, last.grade.chosen.value, sgReach(ctx, last.shot.club))
-    return { map, from: last.from.pos, finish: { pos: last.result.end.pos, sg: last.grade.execution } }
+    const before = valueAt(gridNow, ctx, last.from)
+    const { result } = last
+    const sg = last.grade.strokesGained ?? strokesGained(before, valueAt(gridNow, ctx, result.end), result.penalty)
+    const finish = { pos: result.rest ?? result.end.pos, sg }
+    const map = strokesGainedMap(ctx, gridNow, last.from, before, sgReach(ctx, last.shot.club), finish)
+    return { map, from: last.from.pos, finish }
   }, [ctx, gridNow, last, holeIndex, hold])
   const sgBefore = useMemo(() => {
     if (!settings.sgMapBefore || !ctx || !gridNow || !ball) return null

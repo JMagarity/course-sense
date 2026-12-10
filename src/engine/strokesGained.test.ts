@@ -80,6 +80,24 @@ describe('strokesGainedMap', () => {
     expect(l.sg).toBeCloseTo(costs.reduce((a, b) => a + b, 0) / costs.length, 3)
   })
 
+  it('gives the finish\'s cell exactly the shot\'s own number, and leaves the rest alone', () => {
+    const pos = { x: 7, y: 302 } // off the cell centre
+    const pinned = strokesGainedMap(ctx, grid, from, before, 400, { pos, sg: 0.123 })
+    const i = at(pos)
+    expect(pinned.sg[i]).toBeCloseTo(0.123, 6)
+    for (let k = 0; k < map.sg.length; k++) if (k !== i) expect(Object.is(pinned.sg[k], map.sg[k])).toBe(true)
+  })
+
+  it('a shot\'s strokesGained (same before) puts a water finish in a hazard cell with the penalty paid', () => {
+    const rest = { x: 50, y: 400 }
+    const relief = resolveRest(ctx.hole, from, rest)
+    const sg = strokesGained(before, valueAt(grid, ctx, relief.end), relief.penalty)
+    const pinned = strokesGainedMap(ctx, grid, from, before, 400, { pos: rest, sg })
+    expect(pinned.hazard[at(rest)]).toBe(1)
+    expect(pinned.sg[at(rest)]).toBeCloseTo(sg, 6)
+    expect(sg).toBeLessThan(-0.5)
+  })
+
   it('leaves cells outside the reach empty', () => {
     const near = strokesGainedMap(ctx, grid, from, before, 40)
     expect(near.sg[at({ x: 0, y: 235 })]).not.toBeNaN()

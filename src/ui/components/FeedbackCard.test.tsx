@@ -26,12 +26,19 @@ describe('FeedbackCard', () => {
   })
 
   it('adds a Strokes gained line, signed with two decimals', () => {
-    const { rerender } = render(<FeedbackCard grade={grade({ execution: 0.153 })} {...props} />)
+    const { rerender } = render(<FeedbackCard grade={grade({ strokesGained: 0.153 })} {...props} />)
     expect(screen.getByText('Strokes gained: +0.15')).toBeTruthy()
-    rerender(<FeedbackCard grade={grade({ execution: -0.6 })} {...props} />)
+    rerender(<FeedbackCard grade={grade({ strokesGained: -0.6 })} {...props} />)
     expect(screen.getByText('Strokes gained: −0.60')).toBeTruthy()
-    rerender(<FeedbackCard grade={grade({ execution: 0.001 })} {...props} />)
+    rerender(<FeedbackCard grade={grade({ strokesGained: 0.001 })} {...props} />)
     expect(screen.getByText('Strokes gained: 0.00')).toBeTruthy()
+  })
+
+  it('uses strokesGained, not execution, and leaves the line out for a grade saved without it', () => {
+    const { rerender } = render(<FeedbackCard grade={grade({ execution: 0.4, strokesGained: -0.25 })} {...props} />)
+    expect(screen.getByText('Strokes gained: −0.25')).toBeTruthy()
+    rerender(<FeedbackCard grade={grade({ execution: 0.4 })} {...props} />)
+    expect(screen.queryByText(/Strokes gained/)).toBeNull()
   })
 
   it('says Best play when the cost is under 0.05', () => {
