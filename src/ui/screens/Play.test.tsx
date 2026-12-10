@@ -341,6 +341,21 @@ describe('Play', () => {
     expect(screen.queryByText(/plays/i)).toBeNull()
   })
 
+  it('sizes the carry ring from the raw carry: the same radius with the wind on or off', async () => {
+    const radius = async (wind: boolean) => {
+      saveActiveRound(newRound(course, profile, 4242, Date.now(), { wind }))
+      const { svg, view } = await ready(fakeClient())
+      fireEvent.click(svg, { clientX: 50, clientY: 50 })
+      pickClub()
+      const r = Number(view.container.querySelector('.carry-ring')!.getAttribute('r'))
+      view.unmount()
+      return r
+    }
+    const calm = await radius(false)
+    expect(calm).toBeGreaterThan(0)
+    expect(await radius(true)).toBe(calm)
+  })
+
   it('shows no wind indicator when wind is off', async () => {
     await ready(fakeClient())
     expect(screen.queryByTestId('wind-indicator')).toBeNull()

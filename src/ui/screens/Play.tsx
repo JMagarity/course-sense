@@ -5,7 +5,7 @@ import { loadCourse } from '../../course/course'
 import { dist } from '../../engine/geometry'
 import { buildBag } from '../../engine/player'
 import { acknowledgeHole, applyShot, MAX_HOLE_STROKES, roundWind, type RoundState, type ShotRecord } from '../../engine/round'
-import { playsLike, type Wind } from '../../engine/wind'
+import type { Wind } from '../../engine/wind'
 import { allowedSwings, carryForLie, type SimContext } from '../../engine/shot'
 import type { Hole, ShotInput, Surface, Vec2 } from '../../engine/types'
 import type { ShotViewerProps, UnsupportedReason } from '../../scene3d/ShotViewer'
@@ -226,9 +226,9 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
   const sel = valid ? choice : null
   const selClub = sel ? ctx.bag.clubs.find(c => c.id === sel.club) : undefined
   const shortSwing = sel?.swing === 'chip' || sel?.swing === 'pitch' || sel?.swing === 'lob'
-  // The ring is how far the swing plays from this lie in this wind.
+  // The ring is the swing's raw carry from this lie. Wind is left out: reading it is the player's call.
   const ring = sel && selClub
-    ? playsLike(selClub, sel.swing, ball.surface, aimBearing, wind, aim ? dist(ball.pos, aim) : 0)
+    ? carryForLie(selClub, sel.swing, ball.surface, aim ? dist(ball.pos, aim) : 0)
     : undefined
 
   function closeCamera() {
