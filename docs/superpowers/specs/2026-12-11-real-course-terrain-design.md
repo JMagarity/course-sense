@@ -1,6 +1,6 @@
 # Real-course terrain: elevation, trees and local rules from public data
 
-Status: draft for approval, 2026-12-11.
+Status: approved by the user, 2026-12-11.
 
 ## Intent
 
