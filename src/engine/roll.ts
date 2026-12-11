@@ -1,6 +1,6 @@
 import type { Hole, Surface, Vec2 } from './types'
 import { surfaceAt } from './geometry'
-import { slopeAt } from './terrain'
+import { slopeAtInto } from './terrain'
 
 /** Gravity on a rolling ball, yd/s^2: the pull down a slope that rolling friction has to beat. */
 export const G_EFF = 7.0
@@ -20,6 +20,14 @@ const REST_V2 = 1e-12
 // Scratch for the last LOOKUP_STEPS+1 states of the current block: x, y, dx, dy, v2, travelled.
 const F = 6
 const hist = new Float64Array((LOOKUP_STEPS + 1) * F)
+const slopeBuf: Vec2 = { x: 0, y: 0 }
+const probe: Vec2 = { x: 0, y: 0 }
+
+function surfaceXY(hole: Hole, x: number, y: number): Surface {
+  probe.x = x
+  probe.y = y
+  return surfaceAt(hole, probe)
+}
 
 function commit(hist: Float64Array, n: number, path: Vec2[], next: number): number {
   for (let i = 1; i <= n; i++) {
@@ -41,11 +49,13 @@ function commit(hist: Float64Array, n: number, path: Vec2[], next: number): numb
  * Surface is looked up every 2 yd; on a change the last 4 steps are re-scanned so the edge is found to within a
  * step: entering a factor-0 surface (bunker, green, water...) stops the ball at the first sampled point inside
  * it (at most 0.5 yd past the edge); a surface with a different non-zero factor re-runs those steps with the new friction.
- * Capped at 80 yd of travel and 400 steps. `path` is sampled every 2 yd and includes start and end.
+ * The green rolls with friction factor 1 (a ball rolling onto it keeps rolling), whatever `factor` says for it.
+ * The last partial block of steps is checked the same way. Capped at 80 yd of travel and 400 steps. `path` is sampled every 2 yd and includes start and end.
  */
 export function rollOnTerrain(
-  hole: Hole, start: Vec2, bearing: number, flatRoll: number, factor: (s: Surface) => number,
+  hole: Hole, start: Vec2, bearing: number, flatRoll: number, landingFactor: (s: Surface) => number,
 ): { end: Vec2; path: Vec2[] } {
+  const factor = (s: Surface) => (s === 'green' ? 1 : landingFactor(s))
   const path: Vec2[] = [start]
   let x = start.x
   let y = start.y
@@ -53,17 +63,17 @@ export function rollOnTerrain(
   let dy = Math.cos(bearing)
   let v2 = 2 * G_EFF * HOLD_SLOPE * Math.max(0, flatRoll)
   let travelled = 0
-  let surface = surfaceAt(hole, start)
+  let surface = surfaceXY(hole, start.x, start.y)
   let f = factor(surface)
   let nextSample = SAMPLE_YDS
   let steps = 0
   let block = 0
   hist[0] = x; hist[1] = y; hist[2] = dx; hist[3] = dy; hist[4] = v2; hist[5] = 0
-  let stoppedInside = false
 
-  while (f > 0 && steps < MAX_STEPS && travelled < MAX_TRAVEL) {
+  for (;;) {
+  while (f > 0 && steps < MAX_STEPS && travelled < MAX_TRAVEL && block < LOOKUP_STEPS) {
     const aS = (G_EFF * HOLD_SLOPE) / f
-    const s = slopeAt(hole, { x, y })
+    const s = slopeAtInto(hole, x, y, slopeBuf)
     let ds = STEP
     if (travelled + ds > MAX_TRAVEL) ds = MAX_TRAVEL - travelled
     if (v2 < REST_V2) {
@@ -105,22 +115,23 @@ export function rollOnTerrain(
     const o = block * F
     hist[o] = x; hist[o + 1] = y; hist[o + 2] = dx; hist[o + 3] = dy; hist[o + 4] = v2; hist[o + 5] = travelled
 
-    if (block === LOOKUP_STEPS) {
-      const here = surfaceAt(hole, { x, y })
+  }
+  if (block === 0) break
+  {
+      const here = surfaceXY(hole, x, y)
       if (here === surface) {
         nextSample = commit(hist, block, path, nextSample)
       } else {
         let j = 1
         let found: Surface = here
-        for (; j < LOOKUP_STEPS; j++) {
-          const sj = surfaceAt(hole, { x: hist[j * F], y: hist[j * F + 1] })
+        for (; j < block; j++) {
+          const sj = surfaceXY(hole, hist[j * F], hist[j * F + 1])
           if (sj !== surface) { found = sj; break }
         }
         const fNew = factor(found)
         if (fNew <= 0) {
           nextSample = commit(hist, j, path, nextSample)
           x = hist[j * F]; y = hist[j * F + 1]
-          stoppedInside = true
           break
         }
         // re-run the steps from the last point on the old surface with the new surface's friction
@@ -133,15 +144,11 @@ export function rollOnTerrain(
         for (let i = 0; i < F; i++) hist[i] = hist[r + i]
         continue
       }
+      const last = block * F
+      for (let i = 0; i < F; i++) hist[i] = hist[last + i]
       block = 0
-      for (let i = 0; i < F; i++) hist[i] = hist[LOOKUP_STEPS * F + i]
-    }
   }
-  if (!stoppedInside && block > 0) {
-    const last = block * F
-    x = hist[last]; y = hist[last + 1]
-    nextSample = commit(hist, block, path, nextSample)
-  }
+}
   const end = { x, y }
   const tail = path[path.length - 1]
   if (tail.x !== x || tail.y !== y) path.push(end)

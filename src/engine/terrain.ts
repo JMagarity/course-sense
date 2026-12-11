@@ -51,6 +51,17 @@ export function slopeAt(hole: Hole, p: Vec2): Vec2 {
   }
 }
 
+/** slopeAt without allocating: writes the rise per yard at (x, y) into `out` and returns it. */
+export function slopeAtInto(hole: Hole, x: number, y: number, out: Vec2): Vec2 {
+  const t = hole.terrain
+  if (!t) { out.x = 0; out.y = 0; return out }
+  const d = t.cell
+  const inv = 1 / (2 * d)
+  out.x = (sampleHeight(t, x + d, y) - sampleHeight(t, x - d, y)) * inv
+  out.y = (sampleHeight(t, x, y + d) - sampleHeight(t, x, y - d)) * inv
+  return out
+}
+
 /** Tree canopy height in yards at the nearest node (clamped to the grid); 0 without canopy. */
 export function canopyAt(hole: Hole, p: Vec2): number {
   const t = hole.terrain

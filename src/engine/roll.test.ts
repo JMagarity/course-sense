@@ -64,6 +64,21 @@ describe('rollOnTerrain', () => {
     expect(end.y - 260).toBeLessThanOrEqual(0.5)
   })
 
+  it('a ball rolling onto the green keeps rolling on it', () => {
+    // green blob centred (0,400), ry 16: front edge near y=384. Start 5 yd short, flatRoll 15 -> ~10 yd onto the green
+    const from = { x: 0, y: 379 }
+    const hole = withFlat({ ...openFairwayHole, areas: [...openFairwayHole.areas.slice(0, 3), { surface: 'fairway' as const, points: [{ x: -22, y: 370 }, { x: 22, y: 370 }, { x: 22, y: 386.5 }, { x: -22, y: 386.5 }] }, openFairwayHole.areas[3]] })
+    const { end } = rollOnTerrain(hole, from, N, 15, factor)
+    expect(Math.abs(end.y - 394)).toBeLessThan(0.01)
+  })
+
+  it('checks the last partial block: a ball that dies just inside a bunker stops at its first sampled point', () => {
+    const bunker = { surface: 'bunker' as const, points: [{ x: -22, y: 249.7 }, { x: 22, y: 249.7 }, { x: 22, y: 300 }, { x: -22, y: 300 }] }
+    const hole = withFlat({ ...openFairwayHole, areas: [...openFairwayHole.areas, bunker] })
+    const { end } = rollOnTerrain(hole, start, N, 15.3, factor)
+    expect(end.y).toBeCloseTo(250, 6) // not the 250.3 it would have rolled to
+  })
+
   it.each([0.15, 0.25])('a %s bowl wall stays finite and inside the bounds', (grade) => {
     const hole = withTerrain(openFairwayHole, (x) => grade * Math.abs(x))
     const { end, path } = rollOnTerrain(hole, { x: 0, y: 235 }, E, 40, factor)

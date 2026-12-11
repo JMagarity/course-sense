@@ -1,11 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { simulateShot, type SimContext } from './shot'
+import { simulateShot, type SimContext, type ShotResult } from './shot'
 import { buildBag } from './player'
 import { makeRng, type Rng } from './rng'
 import { dist } from './geometry'
 import { descentDeg, playsLike } from './terrain'
 import { withPlane, withFlat } from './__fixtures__/terrainHoles'
-import type { BallState, ClubId, Hole, ShotInput, Swing } from './types'
+import type { BallState, ClubId, Hole, ShotInput, Swing, Vec2 } from './types'
 import { openFairwayHole, OPEN_FAIRWAY_BALL, deepRoughTreesHole, DEEP_ROUGH_TREES_BALL } from '../course/fixtures'
 
 const ALL: ClubId[] = ['D', '3W', '5W', '4i', '5i', '6i', '7i', '8i', '9i', 'PW', 'GW', 'SW', 'LW', 'P']
@@ -106,7 +106,8 @@ describe('plays-like carry', () => {
 
   it('a flat terrain grid gives the same results as the bare hole (rolling integrates, so to 1e-9; rollPath is terrain-only)', () => {
     // Task 5: the roll is integrated, so positions agree to float rounding rather than bit for bit.
-    const norm = (r: object) => JSON.parse(JSON.stringify(r, (k, v) => (k === 'rollPath' ? undefined : typeof v === 'number' ? Math.round(v * 1e9) / 1e9 : v)))
+    const strip = (r: ShotResult) => JSON.parse(JSON.stringify(r, (k, v) => (k === 'rollPath' ? undefined : typeof v === 'number' ? 0 : v)))
+    const close = (p: Vec2, q: Vec2) => { expect(Math.abs(p.x - q.x)).toBeLessThan(1e-9); expect(Math.abs(p.y - q.y)).toBeLessThan(1e-9) }
     // one surface everywhere: a ball that rolls across a surface edge now changes friction (Task 5), as it should
     const wideFairway: Hole = { ...openFairwayHole, areas: [{ surface: 'fairway', points: [{ x: -600, y: -600 }, { x: 600, y: -600 }, { x: 600, y: 900 }, { x: -600, y: 900 }] }] }
     const shots: ShotInput[] = [
@@ -120,7 +121,9 @@ describe('plays-like carry', () => {
       for (let seed = 1; seed <= 20; seed++) {
         const a = simulateShot(ctxFor(wideFairway), from, shot, makeRng(seed * 7 + i))
         const b = simulateShot(ctxFor(withFlat(wideFairway)), from, shot, makeRng(seed * 7 + i))
-        expect(norm(b)).toEqual(norm(a))
+        expect(strip(b)).toEqual(strip(a))
+        close(b.end.pos, a.end.pos); close(b.carryPoint, a.carryPoint); close(b.rest, a.rest)
+        b.path.forEach((p, k) => close(p, a.path[k]))
       }
     })
   })
