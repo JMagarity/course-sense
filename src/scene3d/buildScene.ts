@@ -1,7 +1,9 @@
 import * as THREE from 'three'
 import { pointInPolygon, surfaceAt } from '../engine/geometry'
+import { hasTerrain, heightAt } from '../engine/terrain'
 import type { Area, Hole, Surface, Vec2 } from '../engine/types'
 import { COLORS, FLAG_H, FOG, HEMI_INTENSITY, LAYER_GAP, STAKE_SPACING, SUN_INTENSITY, YARDS_PER_TREE_AREA } from './style'
+import { buildTerrainMesh, lowestEdge, type TerrainPainter } from './terrainMesh'
 
 /** Seeded random in (0,1), the same generator the look reference used. */
 export function rng(seed: number): () => number {
@@ -84,6 +86,54 @@ function flatMesh(points: Vec2[], material: THREE.Material, y: number): THREE.Me
   return m
 }
 
+/** Fill colour of a surface on the terrain texture (the fairway gets the stripe pattern). */
+function paintColor(s: Surface): string {
+  switch (s) {
+    case 'fairway': return COLORS.fairway
+    case 'tee': return COLORS.tee
+    case 'green': return COLORS.green
+    case 'bunker': return COLORS.sand
+    case 'water': return COLORS.water
+    case 'deep_rough': return COLORS.deepRough
+    default: return COLORS.rough
+  }
+}
+
+/** Paints the hole's areas onto the terrain texture in the flat layers' order and colours, fringe included. */
+function surfacePainter(hole: Hole): TerrainPainter {
+  return (g) => {
+    // Fairway stripes as in the flat path: 7 yd bands across the hole, repeating every 14 yd of hole y.
+    const tile = document.createElement('canvas')
+    tile.width = 2
+    tile.height = 14
+    const tg = tile.getContext('2d')
+    let stripe: CanvasPattern | null = null
+    if (tg) {
+      tg.fillStyle = COLORS.fairway
+      tg.fillRect(0, 0, 2, 14)
+      tg.fillStyle = COLORS.fairwayStripe
+      tg.fillRect(0, 0, 2, 7)
+      stripe = g.createPattern(tile, 'repeat')
+    }
+    const shapes: { points: Vec2[]; fill: string | CanvasPattern; layer: number; i: number }[] = []
+    hole.areas.forEach((area, i) => {
+      if (area.points.length < 3) return
+      if (area.surface === 'green') shapes.push({ points: grow(area.points, 2), fill: COLORS.fringe, layer: FRINGE_LAYER, i })
+      const fill = area.surface === 'fairway' && stripe ? stripe : paintColor(area.surface)
+      shapes.push({ points: area.points, fill, layer: LAYER[area.surface], i })
+    })
+    shapes.sort((a, b) => a.layer - b.layer || a.i - b.i)
+    for (const s of shapes) {
+      g.fillStyle = s.fill
+      g.beginPath()
+      g.moveTo(s.points[0].x, s.points[0].y)
+      for (let k = 1; k < s.points.length; k++) g.lineTo(s.points[k].x, s.points[k].y)
+      g.closePath()
+      g.fill()
+    }
+  }
+}
+
 export function buildScene(hole: Hole): { scene: THREE.Scene; dispose(): void } {
   const scene = new THREE.Scene()
   const disposables: { dispose(): void }[] = []
@@ -116,14 +166,25 @@ export function buildScene(hole: Hole): { scene: THREE.Scene; dispose(): void } 
     return m
   }
 
-  // Base ground, well past the hole so the horizon is fogged grass.
+  const terrain = hasTerrain(hole)
+  /** Height of the ground under a hole point: the terrain, or 0 (the flat layers add their own gaps). */
+  const groundY = (p: Vec2) => heightAt(hole, p)
+
+  // Base ground, well past the hole so the horizon is fogged grass. With terrain it sits just under the
+  // lowest edge of the terrain mesh, so there is no gap at the horizon.
   const ground = new THREE.Mesh(track(new THREE.PlaneGeometry(span * 4 + 800, span * 4 + 800)), mat(COLORS.rough, 0))
   ground.rotation.x = -Math.PI / 2
-  ground.position.set(cx, 0, -cy)
+  ground.position.set(cx, terrain ? lowestEdge(hole) - 1 : 0, -cy)
   ground.receiveShadow = true
   scene.add(ground)
 
-  const stripe = canvasTexture((g, s) => {
+  if (terrain) {
+    const t = buildTerrainMesh(hole, surfacePainter(hole), phone)
+    track(t)
+    scene.add(t.mesh)
+  }
+
+  const stripe = terrain ? null : canvasTexture((g, s) => {
     g.fillStyle = COLORS.fairway
     g.fillRect(0, 0, s, s)
     g.fillStyle = COLORS.fairwayStripe
@@ -149,7 +210,7 @@ export function buildScene(hole: Hole): { scene: THREE.Scene; dispose(): void } 
   const ordered: { area: Area; layer: number }[] = hole.areas
     .map((area, i) => ({ area, layer: LAYER[area.surface], i }))
     .sort((a, b) => a.layer - b.layer || a.i - b.i)
-  for (const { area, layer } of ordered) {
+  for (const { area, layer } of terrain ? [] : ordered) {
     if (area.points.length < 3) continue
     if (area.surface === 'green') {
       const f = flatMesh(grow(area.points, 2), mat(COLORS.fringe, FRINGE_LAYER), layerY(FRINGE_LAYER))
@@ -190,10 +251,11 @@ export function buildScene(hole: Hole): { scene: THREE.Scene; dispose(): void } 
     spots.forEach((t, i) => {
       o.rotation.set(0, rand() * 6, 0)
       o.scale.setScalar(t.s)
-      o.position.set(t.x, 2 * t.s, -t.y)
+      const gy = groundY(t)
+      o.position.set(t.x, gy + 2 * t.s, -t.y)
       o.updateMatrix()
       trunks.setMatrixAt(i, o.matrix)
-      o.position.set(t.x, (3.5 + 5.5) * t.s, -t.y)
+      o.position.set(t.x, gy + (3.5 + 5.5) * t.s, -t.y)
       o.updateMatrix()
       cones.setMatrixAt(i, o.matrix)
       cones.setColorAt(i, col.set(COLORS.trees[t.c]))
@@ -229,7 +291,7 @@ export function buildScene(hole: Hole): { scene: THREE.Scene; dispose(): void } 
     inst.castShadow = true
     const o = new THREE.Object3D()
     stakes.forEach((s, i) => {
-      o.position.set(s.x, 0.65 + layerY(1), -s.y)
+      o.position.set(s.x, 0.65 + (terrain ? groundY(s) : layerY(1)), -s.y)
       o.updateMatrix()
       inst.setMatrixAt(i, o.matrix)
     })
@@ -239,7 +301,8 @@ export function buildScene(hole: Hole): { scene: THREE.Scene; dispose(): void } 
   // Pin: flagstick (real size; the viewer scales it up with distance) and cup.
   const pinGroup = new THREE.Group()
   pinGroup.name = 'pin'
-  pinGroup.position.set(hole.pin.x, layerY(4), -hole.pin.y)
+  const pinY = terrain ? groundY(hole.pin) : layerY(4)
+  pinGroup.position.set(hole.pin.x, pinY, -hole.pin.y)
   const pole = new THREE.Mesh(track(new THREE.CylinderGeometry(0.014, 0.014, FLAG_H, 8)), track(new THREE.MeshStandardMaterial({ color: COLORS.pole, roughness: 0.9 })))
   pole.position.y = FLAG_H / 2
   pole.castShadow = true
@@ -249,7 +312,7 @@ export function buildScene(hole: Hole): { scene: THREE.Scene; dispose(): void } 
   pinGroup.add(pole, flag)
   const cup = new THREE.Mesh(track(new THREE.CircleGeometry(0.059, 24)), track(new THREE.MeshBasicMaterial({ color: COLORS.cup })))
   cup.rotation.x = -Math.PI / 2
-  cup.position.set(hole.pin.x, layerY(4) + 0.005, -hole.pin.y)
+  cup.position.set(hole.pin.x, pinY + (terrain ? 0.01 : 0.005), -hole.pin.y)
   scene.add(pinGroup, cup)
 
   return {

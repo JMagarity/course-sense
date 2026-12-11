@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openFairwayHole as hole } from '../course/fixtures'
 import type { Vec2 } from '../engine/types'
+import { withPlane } from '../engine/__fixtures__/terrainHoles'
+import { heightAt } from '../engine/terrain'
 
 const support = vi.hoisted(() => ({ canUseWebGL: vi.fn(() => true) }))
 vi.mock('./support', () => support)
@@ -98,5 +100,28 @@ describe('AimView', () => {
     expect(r.render.mock.calls.length).toBeGreaterThan(n1)
     unmount()
     expect(r.dispose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('AimView on terrain', () => {
+  it('a tap is cast at the terrain mesh, with the camera over the ground', () => {
+    const steep = withPlane(hole, 0, 0.1)
+    const onAim = vi.fn()
+    const { getByTestId } = render(<AimView hole={steep} ball={ball} aim={null} carry={40} onAim={onAim} onUnsupported={vi.fn()} />)
+    const el = getByTestId('aim-view')
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(rect(400, 400))
+    fireEvent.click(el, { clientX: 200, clientY: 260 })
+    const got = onAim.mock.calls[0][0] as Vec2
+    const [scene] = r.render.mock.calls[0] as [THREE.Scene]
+    const c = new THREE.PerspectiveCamera(FOV, 1, 0.1, 900)
+    const { pos, look } = aimCamera(ball, steep.pin, (p) => heightAt(steep, p))
+    c.position.set(pos.x, pos.y, pos.z)
+    c.lookAt(look.x, look.y, look.z)
+    const terrain = scene.getObjectByName('terrain')!
+    const want = groundPoint(0, -0.3, c, terrain)!
+    expect(got.x).toBeCloseTo(want.x, 6)
+    expect(got.y).toBeCloseTo(want.y, 6)
+    const plane = groundPoint(0, -0.3, c)!
+    expect(Math.hypot(got.x - plane.x, got.y - plane.y)).toBeGreaterThan(1)
   })
 })

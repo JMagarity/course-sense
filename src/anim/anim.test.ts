@@ -392,3 +392,57 @@ describe('flightPlan continuity', () => {
     expect(found).toBeGreaterThan(0)
   })
 })
+
+describe('flightPlan on terrain', () => {
+  const tilt = (p: { x: number; y: number }) => 0.04 * p.y - 0.02 * p.x
+  const shot: ShotInput = { club: '7i', swing: 'full', aim: openFairwayHole.pin }
+  const result = (over: Partial<ShotResult> = {}): ShotResult => ({
+    end: { pos: { x: 3, y: 395 }, surface: 'green' },
+    penalty: 0,
+    carryPoint: { x: 0, y: 380 },
+    rest: { x: 3, y: 395 },
+    path: [OPEN_FAIRWAY_BALL.pos, { x: 0, y: 380 }, { x: 3, y: 395 }],
+    events: [],
+    ...over,
+  })
+
+  it('starts on the ground at from, lands on the ground and rests on the ground', () => {
+    const r = result()
+    const plan = flightPlan(OPEN_FAIRWAY_BALL.pos, shot, r, undefined, tilt)
+    expect(plan.at(0).pos.z).toBe(tilt(OPEN_FAIRWAY_BALL.pos))
+    expect(plan.at(plan.landAt).pos.z).toBeCloseTo(tilt(r.carryPoint), 9)
+    expect(plan.at(plan.duration).pos.z).toBe(tilt(r.rest))
+    expect(plan.at(plan.duration - 1e-6).pos.z).toBeCloseTo(tilt(r.rest), 3)
+  })
+
+  it('the arc rides the line from the start height to the landing height', () => {
+    const r = result()
+    const plan = flightPlan(OPEN_FAIRWAY_BALL.pos, shot, r, undefined, tilt)
+    const flat = flightPlan(OPEN_FAIRWAY_BALL.pos, shot, r)
+    const t0 = 0.4 // end of the hold
+    for (const u of [0.25, 0.5, 0.75]) {
+      const t = t0 + (plan.landAt - t0) * u
+      const g0 = tilt(OPEN_FAIRWAY_BALL.pos), g1 = tilt(r.carryPoint)
+      expect(plan.at(t).pos.z).toBeCloseTo(flat.at(t).pos.z + g0 + (g1 - g0) * u, 6)
+    }
+  })
+
+  it('rolls along rollPath on the ground', () => {
+    // An L-shaped roll: up the green, then right.
+    const rollPath = [{ x: 0, y: 380 }, { x: 0, y: 388 }, { x: 0, y: 394 }, { x: 3, y: 395 }]
+    const r = result({ end: { pos: { x: 3, y: 395 }, surface: 'rough' }, rollPath })
+    const plan = flightPlan(OPEN_FAIRWAY_BALL.pos, shot, r, undefined, tilt)
+    let rolled = 0
+    for (let t = plan.landAt; t < plan.duration; t += 0.01) {
+      const s = plan.at(t)
+      if (s.phase !== 'roll') continue
+      rolled++
+      // On the polyline: either on x = 0 (y 380..394) or on the last leg.
+      const onFirst = Math.abs(s.pos.x) < 1e-9 && s.pos.y <= 394 + 1e-9
+      const leg = (s.pos.x - 0) * (395 - 394) - (s.pos.y - 394) * (3 - 0)
+      expect(onFirst || Math.abs(leg) < 1e-6).toBe(true)
+      expect(s.pos.z).toBeCloseTo(tilt(s.pos), 9)
+    }
+    expect(rolled).toBeGreaterThan(5)
+  })
+})

@@ -51,14 +51,18 @@ const smooth = (u: number) => u * u * (3 - 2 * u)
 const damp = (k: number, dt: number) => 1 - Math.exp(-k * dt)
 const lerp3 = (a: V3, b: V3, u: number): V3 => ({ x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, z: a.z + (b.z - a.z) * u })
 
+/** Ground height under a hole point, in yards (0 on flat holes). */
+export type Ground = (p: V2) => number
+const FLAT: Ground = () => 0
+
 export const endsHoled = (p: PuttPlan | null): boolean => !!p && p.putts[p.putts.length - 1].holed
 
-export function makeTimeline(f: FlightPlan | null, p: PuttPlan | null, rest0: Vec2, pin: Vec2, fallbackDir: V2): Timeline {
+export function makeTimeline(f: FlightPlan | null, p: PuttPlan | null, rest0: Vec2, pin: Vec2, fallbackDir: V2, ground: Ground = FLAT): Timeline {
   const F = f?.duration ?? 0
   const P = p?.duration ?? 0
   const puttStart = F + (p ? PUTT_GAP : 0)
   const playEnd = puttStart + P
-  const startPos: Point3 = f ? f.at(0).pos : p ? p.at(0) : { x: rest0.x, y: rest0.y, z: 0 }
+  const startPos: Point3 = f ? f.at(0).pos : p ? p.at(0) : { x: rest0.x, y: rest0.y, z: ground(rest0) }
   const hold = endsHoled(p) ? HOLED_HOLD : f?.label ? LABEL_HOLD : END_HOLD
   return { flight: f, putts: p, F, P, puttStart, playEnd, total: playEnd + hold, startPos, dir0: unit(startPos, f?.rest ?? pin, fallbackDir) }
 }
@@ -98,9 +102,17 @@ export function clearPole(pos: V3, pin: Vec2, line: V2, minDist = POLE_CLEAR): V
 /** Pole clearance: the full distance, easing down to CLOSEUP_CLEAR as the holed-putt close-up takes over. */
 const poleClear = (w: number) => POLE_CLEAR - (POLE_CLEAR - CLOSEUP_CLEAR) * w
 
-/** Where the camera wants to be and look this frame (before smoothing and pole clearance). */
+/** Ground height under a world point (x, height, z = -hole y). */
+const under = (ground: Ground, v: V3) => ground({ x: v.x, y: -v.z })
+/** The point raised by the ground below it. */
+const onGround = (ground: Ground, v: V3): V3 => ({ x: v.x, y: v.y + under(ground, v), z: v.z })
+
+/**
+ * Where the camera wants to be and look this frame (before smoothing and pole clearance). Heights set from
+ * hole points are over the ground below them; the in-air camera follows the ball's own height.
+ */
 export function cameraTarget(
-  tl: Timeline, state: State, t: number, pin: Vec2, puttDir: V2,
+  tl: Timeline, state: State, t: number, pin: Vec2, puttDir: V2, ground: Ground = FLAT,
 ): { pos: V3; look: V3; puttDir: V2; w: number } {
   const { pos, mode } = state
   const { dir0 } = tl
@@ -111,8 +123,8 @@ export function cameraTarget(
   let w = 0
   if (mode === 'putt') {
     d = unit({ x: bx, y: by }, pin, puttDir)
-    wp = { x: bx - d.x * 3, y: 0.6, z: -(by - d.y * 3) }
-    wl = { x: pin.x, y: 0.1, z: -pin.y }
+    wp = onGround(ground, { x: bx - d.x * 3, y: 0.6, z: -(by - d.y * 3) })
+    wl = onGround(ground, { x: pin.x, y: 0.1, z: -pin.y })
     w = closeUpWeight(tl, t)
     if (w > 0) {
       // Low and close, on the ball's side of the cup and a little off its line, looking at the cup.
@@ -120,30 +132,30 @@ export function cameraTarget(
       const line = unit(seg.from, pin, d)
       const cx = pin.x - line.x * CLOSEUP_BACK - line.y * CLOSEUP_SIDE
       const cy = pin.y - line.y * CLOSEUP_BACK + line.x * CLOSEUP_SIDE
-      wp = lerp3(wp, { x: cx, y: CLOSEUP_Y, z: -cy }, w)
-      wl = lerp3(wl, { x: pin.x, y: 0.05, z: -pin.y }, w)
+      wp = lerp3(wp, onGround(ground, { x: cx, y: CLOSEUP_Y, z: -cy }), w)
+      wl = lerp3(wl, onGround(ground, { x: pin.x, y: 0.05, z: -pin.y }), w)
     }
   } else if (mode === 'hold') {
-    wp = { x: bx - dir0.x * 14, y: 5, z: -(by - dir0.y * 14) }
-    wl = { x: bx + dir0.x * 80, y: 2, z: -(by + dir0.y * 80) }
+    wp = onGround(ground, { x: bx - dir0.x * 14, y: 5, z: -(by - dir0.y * 14) })
+    wl = onGround(ground, { x: bx + dir0.x * 80, y: 2, z: -(by + dir0.y * 80) })
   } else if (mode === 'air') {
     wp = { x: bx - dir0.x * 18, y: pos.z + 5, z: -(by - dir0.y * 18) }
     wl = ball
   } else {
-    wp = { x: bx - dir0.x * 3.2, y: 1.5, z: -(by - dir0.y * 3.2) }
-    wl = { x: ball.x + (pin.x - ball.x) * 0.45, y: 0, z: ball.z + (-pin.y - ball.z) * 0.45 }
+    wp = onGround(ground, { x: bx - dir0.x * 3.2, y: 1.5, z: -(by - dir0.y * 3.2) })
+    wl = onGround(ground, { x: ball.x + (pin.x - ball.x) * 0.45, y: 0, z: ball.z + (-pin.y - ball.z) * 0.45 })
   }
-  wp = { ...wp, y: Math.max(CAM_MIN_Y, wp.y) }
+  wp = { ...wp, y: Math.max(under(ground, wp) + CAM_MIN_Y, wp.y) }
   return { pos: clearPole(wp, pin, dir0, poleClear(w)), look: wl, puttDir: d, w }
 }
 
-/** The smoothed camera: eased towards the target each frame, never within POLE_CLEAR of the pole, never below CAM_MIN_Y. */
+/** The smoothed camera: eased towards the target each frame, never within POLE_CLEAR of the pole, never below CAM_MIN_Y over the ground. */
 export class CameraRig {
   pos: V3 = { x: 0, y: CAM_MIN_Y, z: 0 }
   look: V3 = { x: 0, y: 0, z: 0 }
   private puttDir: V2
 
-  constructor(private pin: Vec2, dir0: V2) {
+  constructor(private pin: Vec2, dir0: V2, private ground: Ground = FLAT) {
     this.puttDir = dir0
   }
 
@@ -153,7 +165,7 @@ export class CameraRig {
   }
 
   step(tl: Timeline, state: State, t: number, dt: number, snap: boolean) {
-    const want = cameraTarget(tl, state, t, this.pin, this.puttDir)
+    const want = cameraTarget(tl, state, t, this.pin, this.puttDir, this.ground)
     this.puttDir = want.puttDir
     if (snap) {
       this.pos = { ...want.pos }
@@ -165,6 +177,6 @@ export class CameraRig {
     }
     // The eased path can still cut across the pole: keep the clearance and the floor on what is drawn.
     const c = clearPole(this.pos, this.pin, tl.dir0, poleClear(want.w))
-    this.pos = { x: c.x, y: Math.max(CAM_MIN_Y, c.y), z: c.z }
+    this.pos = { x: c.x, y: Math.max(under(this.ground, c) + CAM_MIN_Y, c.y), z: c.z }
   }
 }

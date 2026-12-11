@@ -4,6 +4,7 @@ import type { FlightPlan, Point3 } from '../anim/flightPlan'
 import type { PuttPlan } from '../anim/puttPlan'
 import { screenScale } from '../anim/scale'
 import type { Hole, Vec2 } from '../engine/types'
+import { hasTerrain, heightAt } from '../engine/terrain'
 import { windSpeed, type Wind } from '../engine/wind'
 import { buildScene } from './buildScene'
 import { CAM_NEAR, CameraRig, makeTimeline, stateAt as timelineStateAt, unit, type State, type Timeline } from './cameraRig'
@@ -44,6 +45,14 @@ const STALL_MS = 500
 
 type V2 = { x: number; y: number }
 const toV = (p: Point3, out: THREE.Vector3) => out.set(p.x, p.z, -p.y)
+/** Ball centre above the ground: over the stacked surface layers when flat, just off the terrain mesh otherwise. */
+const FLAT_LIFT = 0.1
+const TERRAIN_LIFT = 0.02
+
+/** The putts with the ground's height added (they are planned on a flat green; a holed ball still sinks below it). */
+function puttsOnGround(p: PuttPlan, ground: (q: Vec2) => number): PuttPlan {
+  return { ...p, at: (t) => { const q = p.at(t); return { x: q.x, y: q.y, z: q.z + ground(q) } } }
+}
 const pageVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b)
@@ -163,14 +172,18 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
     ro?.observe(host)
     window.addEventListener('resize', resize)
 
+    const terrain = hasTerrain(hole)
+    const ground = (p: Vec2) => heightAt(hole, p)
+    const lift = terrain ? TERRAIN_LIFT : FLAT_LIFT
+    const shadowY = terrain ? TERRAIN_LIFT + 0.01 : 0.11
     const fallbackDir = unit(hole.tee, hole.pin, { x: 0, y: 1 })
     const timeline = (f: FlightPlan | null, p: PuttPlan | null): Timeline =>
-      makeTimeline(f, p, holdAtRef.current ?? hole.tee, hole.pin, fallbackDir)
+      makeTimeline(f, p && terrain ? puttsOnGround(p, ground) : p, holdAtRef.current ?? hole.tee, hole.pin, fallbackDir, ground)
     let tl = timeline(null, null)
-    const rig = new CameraRig(hole.pin, tl.dir0)
+    const rig = new CameraRig(hole.pin, tl.dir0, ground)
 
     const ballV = new THREE.Vector3()
-    const pinV = new THREE.Vector3(hole.pin.x, 0, -hole.pin.y)
+    const pinV = new THREE.Vector3(hole.pin.x, ground(hole.pin), -hole.pin.y)
     const trailV = new THREE.Vector3()
 
     let trailN = 0
@@ -191,12 +204,14 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
       // Ball, shadow and pin, scaled so they never vanish at range.
       const k = screenScale(BALL_R, camera.position.distanceTo(ballV), FOV, viewH, BALL_MIN_PX)
       ball.scale.setScalar(k)
-      // Holed: z runs 0 to -0.1 yd and the ball drops through the cup disc (hidden by the green below it).
-      const sink = Math.min(1, Math.max(0, -pos.z / 0.1))
-      ball.position.set(ballV.x, ballV.y + (0.1 + BALL_R * k) * (1 - sink) - BALL_R * k * sink, ballV.z)
+      // Holed: z runs 0 to -0.1 yd (over the ground) and the ball drops through the cup disc (hidden by the green below it).
+      const gy = ground(pos)
+      const up = pos.z - gy
+      const sink = Math.min(1, Math.max(0, -up / 0.1))
+      ball.position.set(ballV.x, ballV.y + (lift + BALL_R * k) * (1 - sink) - BALL_R * k * sink, ballV.z)
       shadow.scale.setScalar(k)
-      shadow.position.set(ballV.x, 0.11, ballV.z)
-      ;(shadow.material as THREE.MeshBasicMaterial).opacity = 0.35 * Math.max(0.25, 1 - pos.z / 40) * (1 - sink)
+      shadow.position.set(ballV.x, gy + shadowY, ballV.z)
+      ;(shadow.material as THREE.MeshBasicMaterial).opacity = 0.35 * Math.max(0.25, 1 - up / 40) * (1 - sink)
       if (pin) pin.scale.setScalar(screenScale(FLAG_H, camera.position.distanceTo(pinV), FOV, viewH, FLAG_MIN_PX))
       if (flag) flag.rotation.y = Math.sin(performance.now() / 400) * 0.25
 

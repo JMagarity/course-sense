@@ -3,7 +3,7 @@ import type { FlightPlan, FlightPhase } from '../anim/flightPlan'
 import { puttPlan } from '../anim/puttPlan'
 import { openFairwayHole } from '../course/fixtures'
 import type { Vec2 } from '../engine/types'
-import { CAM_MIN_Y, CAM_NEAR, CameraRig, POLE_CLEAR, clearPole, makeTimeline, stateAt, unit, type Timeline } from './cameraRig'
+import { CAM_MIN_Y, CAM_NEAR, CameraRig, POLE_CLEAR, cameraTarget, clearPole, makeTimeline, stateAt, unit, type Timeline } from './cameraRig'
 
 const pin = openFairwayHole.pin
 const fallback = unit(openFairwayHole.tee, pin, { x: 0, y: 1 })
@@ -173,5 +173,34 @@ describe('camera rig: a labelled shot holds longer', () => {
     expect(LABEL_HOLD).toBe(2)
     expect(makeTimeline(plain, null, from, pin, fallback).total).toBeCloseTo(plain.duration + END_HOLD)
     expect(makeTimeline(labelled, null, from, pin, fallback).total).toBeCloseTo(plain.duration + LABEL_HOLD)
+  })
+})
+
+describe('camera rig on terrain', () => {
+  const g = (p: Vec2) => 0.05 * p.y - 0.03 * p.x
+  it('camera and look heights follow the ground; the floor is above the ground', () => {
+    const plan = chip(from, chips.short, { x: pin.x + 2, y: pin.y - 4 })
+    const flat = makeTimeline(plan, null, from, pin, fallback)
+    const tl = makeTimeline(plan, null, from, pin, fallback, g)
+    expect(tl.startPos).toEqual(flat.startPos)
+    // Ground mode (rolling): camera 1.5 above the ground below it, looking at the ground.
+    const t = 1.8
+    const s = stateAt(tl, t)
+    expect(s.mode).toBe('ground')
+    const a = cameraTarget(flat, s, t, pin, fallback)
+    const b = cameraTarget(tl, s, t, pin, fallback, g)
+    expect(b.pos.y - a.pos.y).toBeCloseTo(g({ x: b.pos.x, y: -b.pos.z }), 9)
+    expect(b.look.y - a.look.y).toBeCloseTo(g({ x: b.look.x, y: -b.look.z }), 9)
+    // Smoothed: never below CAM_MIN_Y over the ground.
+    const rig = new CameraRig(pin, tl.dir0, g)
+    for (let tt = 0; tt <= tl.total; tt += DT) {
+      rig.step(tl, stateAt(tl, tt), tt, DT, tt === 0)
+      expect(rig.pos.y).toBeGreaterThanOrEqual(g({ x: rig.pos.x, y: -rig.pos.z }) + CAM_MIN_Y - 1e-9)
+    }
+  })
+
+  it('a timeline with no plan holds on the ground at rest0', () => {
+    const tl = makeTimeline(null, null, from, pin, fallback, g)
+    expect(tl.startPos).toEqual({ x: from.x, y: from.y, z: g(from) })
   })
 })

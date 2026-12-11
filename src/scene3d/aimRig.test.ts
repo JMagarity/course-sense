@@ -74,3 +74,15 @@ describe('groundPoint', () => {
     expect(groundPoint(0, 0.99, cam(ball, pin))).toBeNull()
   })
 })
+
+describe('aimCamera on terrain', () => {
+  it('adds the ground height to the camera and the look point', () => {
+    const g = (p: Vec2) => 0.1 * p.y
+    const flat = aimCamera(ball, pin)
+    const { pos, look } = aimCamera(ball, pin, g)
+    expect(pos.x).toBe(flat.pos.x)
+    expect(pos.z).toBe(flat.pos.z)
+    expect(pos.y).toBeCloseTo(Math.max(g(ball), g({ x: pos.x, y: -pos.z })) + AIM_HEIGHT, 9)
+    expect(look.y).toBeCloseTo(g({ x: look.x, y: -look.z }), 9)
+  })
+})

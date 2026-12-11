@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FlightPlan } from '../anim/flightPlan'
 import { puttPlan } from '../anim/puttPlan'
 import { openFairwayHole } from '../course/fixtures'
+import * as THREE from 'three'
+import { withPlane } from '../engine/__fixtures__/terrainHoles'
+import { heightAt } from '../engine/terrain'
 
 const support = vi.hoisted(() => ({ canUseWebGL: vi.fn(() => true) }))
 vi.mock('./support', () => support)
@@ -231,5 +234,25 @@ describe('buildScene', () => {
     expect(scene.children.length).toBeGreaterThan(5)
     expect(scene.getObjectByName('pin')).toBeDefined()
     expect(() => dispose()).not.toThrow()
+  })
+})
+
+describe('ShotViewer on terrain', () => {
+  it('holds the ball on the ground, the camera above it, and builds the terrain mesh', () => {
+    const r = fakeRenderer()
+    setRendererFactory(() => r)
+    const hole = withPlane(openFairwayHole, 0, 0.1)
+    const holdAt = { x: 0, y: 200 }
+    render(<ShotViewer hole={hole} wind={wind} flight={null} putts={null} holdAt={holdAt} onDone={vi.fn()} onUnsupported={vi.fn()} />)
+    const [scene, camera] = r.render.mock.calls[r.render.mock.calls.length - 1] as [THREE.Scene, THREE.PerspectiveCamera]
+    expect(scene.getObjectByName('terrain')).toBeDefined()
+    let ball: THREE.Mesh | null = null
+    scene.traverse((o) => { if (o instanceof THREE.Mesh && o.geometry instanceof THREE.SphereGeometry) ball = o })
+    const g = heightAt(hole, holdAt)
+    expect(g).toBeCloseTo(20, 6)
+    const y = (ball as THREE.Mesh | null)!.position.y
+    expect(y).toBeGreaterThan(g)
+    expect(y).toBeLessThan(g + 0.5)
+    expect(camera.position.y).toBeGreaterThan(heightAt(hole, { x: camera.position.x, y: -camera.position.z }))
   })
 })

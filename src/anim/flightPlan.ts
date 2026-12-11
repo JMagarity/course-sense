@@ -63,11 +63,31 @@ const arc = (h: number, u: number) => 4 * h * u * (1 - u)
 
 type Seg = { phase: FlightPhase; d: number; pos: (u: number) => Point3 }
 
+/** The point a fraction `f` of the way along a polyline, by length. */
+function alongPolyline(pts: Vec2[]): { length: number; at: (f: number) => Vec2 } {
+  const cum = [0]
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + dist(pts[i - 1], pts[i]))
+  const length = cum[cum.length - 1]
+  return {
+    length,
+    at(f) {
+      if (length <= 1e-12) return pts[pts.length - 1]
+      const s = Math.min(length, Math.max(0, f * length))
+      let i = 1
+      while (i < pts.length - 1 && cum[i] < s) i++
+      const seg = cum[i] - cum[i - 1]
+      return seg > 1e-12 ? lerp2(pts[i - 1], pts[i], (s - cum[i - 1]) / seg) : pts[i]
+    },
+  }
+}
+
 /**
  * Animation of a shot the engine has played. The drawn arc is bent (by the wind, and by the shot's sideways
- * miss from the aim line) but it always lands where the engine put it.
+ * miss from the aim line) but it always lands where the engine put it. `ground` is the height under a hole
+ * point (yards): the arc rides the line from the start height to the landing height, and the ball bounces and
+ * rolls on the ground, along the engine's rollPath when it has one.
  */
-export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult, wind: Wind = CALM): FlightPlan {
+export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult, wind: Wind = CALM, ground: (p: Vec2) => number = () => 0): FlightPlan {
   const rest = result.rest
   const treeHit = result.events.includes('trees')
   const hazard = result.events.includes('water') ? 'Water'
@@ -109,33 +129,50 @@ export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult, wind
     return { x: p.x + lineY * k, y: p.y - lineX * k }
   }
 
-  const segs: Seg[] = [{ phase: 'hold', d: HOLD, pos: () => p3(from, 0) }]
+  const g0 = ground(from)
+  const segs: Seg[] = [{ phase: 'hold', d: HOLD, pos: () => p3(from, g0) }]
 
   if (treeHit) {
     const frac = carry > 1e-9 ? Math.min(1, dist(from, result.carryPoint) / carry) : 1
     // The bow is scaled to the part flown, so it is 0 at the cut too and the ball drops onto the rest point.
     const cut = result.carryPoint
-    const zCut = arc(apex, frac)
-    segs.push({ phase: 'flight', d: flightD * frac, pos: u => p3(bowAt(lerp2(from, target, frac * u), u, frac), arc(apex, frac * u)) })
-    segs.push({ phase: 'drop', d: TREE_DROP + 0.12 * Math.sqrt(zCut), pos: u => p3(cut, zCut * (1 - u * u)) })
+    const gT = ground(target)
+    const gCut = ground(cut)
+    const zCut = lerp(g0, gT, frac) + arc(apex, frac)
+    const fall = Math.max(0, zCut - gCut)
+    segs.push({ phase: 'flight', d: flightD * frac, pos: u => p3(bowAt(lerp2(from, target, frac * u), u, frac), lerp(g0, gT, frac * u) + arc(apex, frac * u)) })
+    segs.push({ phase: 'drop', d: TREE_DROP + 0.12 * Math.sqrt(fall), pos: u => p3(cut, gCut + fall * (1 - u * u)) })
   } else {
     const land = result.carryPoint
-    segs.push({ phase: 'flight', d: flightD, pos: u => p3(bowAt(lerp2(from, land, u), u), arc(apex, u)) })
-    const rollDist = dist(land, rest)
+    const gL = ground(land)
+    segs.push({ phase: 'flight', d: flightD, pos: u => p3(bowAt(lerp2(from, land, u), u), lerp(g0, gL, u) + arc(apex, u)) })
     const scale = hazard ? 0 : bounceScale(result.end.surface)
-    let rollFrom = land
+    // The ground track from the landing to the rest: the engine's roll path on terrain (ending at rest),
+    // else the straight line.
+    const path = result.rollPath && result.rollPath.length >= 2 ? [land, ...result.rollPath.slice(1)] : null
+    if (path && dist(path[path.length - 1], rest) > 1e-9) path.push(rest)
+    const poly = path ? alongPolyline(path) : null
+    const track = poly ? poly.at : (f: number) => lerp2(land, rest, f)
+    const rollDist = poly ? poly.length : dist(land, rest)
+    let rollFrom = 0
     if (scale > 0 && rollDist > 1) {
       const budget = apex * 0.25 * scale
       const h1 = 0.35 * budget
       const h2 = 0.15 * budget
-      const mid = lerp2(land, rest, 0.18)
-      const bounceEnd = lerp2(land, rest, 0.3)
-      segs.push({ phase: 'bounce', d: 0.3, pos: u => p3(lerp2(land, mid, u), arc(h1, u)) })
-      segs.push({ phase: 'bounce', d: 0.18, pos: u => p3(lerp2(mid, bounceEnd, u), arc(h2, u)) })
-      rollFrom = bounceEnd
+      const mid = track(0.18)
+      const bounceEnd = track(0.3)
+      segs.push({ phase: 'bounce', d: 0.3, pos: u => { const p = lerp2(land, mid, u); return p3(p, ground(p) + arc(h1, u)) } })
+      segs.push({ phase: 'bounce', d: 0.18, pos: u => { const p = lerp2(mid, bounceEnd, u); return p3(p, ground(p) + arc(h2, u)) } })
+      rollFrom = 0.3
     }
-    const d = 0.3 + dist(rollFrom, rest) / 12
-    segs.push({ phase: 'roll', d, pos: u => p3(lerp2(rollFrom, rest, easeOut(u)), 0) })
+    if (poly) {
+      const d = 0.3 + rollDist * (1 - rollFrom) / 12
+      segs.push({ phase: 'roll', d, pos: u => { const p = track(rollFrom + (1 - rollFrom) * easeOut(u)); return p3(p, ground(p)) } })
+    } else {
+      const start = rollFrom > 0 ? lerp2(land, rest, rollFrom) : land
+      const d = 0.3 + dist(start, rest) / 12
+      segs.push({ phase: 'roll', d, pos: u => { const p = lerp2(start, rest, easeOut(u)); return p3(p, ground(p)) } })
+    }
   }
 
   const raw = segs.reduce((s, g) => s + g.d, 0)
@@ -155,7 +192,7 @@ export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult, wind
     label,
     landAt,
     at(t) {
-      if (t >= duration) return { pos: p3(rest, 0), phase: 'rest' }
+      if (t >= duration) return { pos: p3(rest, ground(rest)), phase: 'rest' }
       let start = 0
       for (const g of timed) {
         if (t < start + g.d || g === timed[timed.length - 1]) {
@@ -164,7 +201,7 @@ export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult, wind
         }
         start += g.d
       }
-      return { pos: p3(rest, 0), phase: 'rest' }
+      return { pos: p3(rest, ground(rest)), phase: 'rest' }
     },
   }
 }

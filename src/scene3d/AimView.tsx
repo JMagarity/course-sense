@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { screenScale } from '../anim/scale'
+import { hasTerrain, heightAt } from '../engine/terrain'
 import type { Hole, Vec2 } from '../engine/types'
 import { aimCamera, groundPoint } from './aimRig'
 import { buildScene } from './buildScene'
@@ -22,8 +23,13 @@ export type AimViewProps = {
 /** Height of the aim marks above the ground, over every surface layer. */
 const MARK_Y = 0.12
 
+/** Segments of the carry ring draped over terrain. */
+const RING_SEGS = 160
+
 type Live = {
   camera: THREE.PerspectiveCamera
+  /** The terrain mesh taps are cast at, or null on a flat hole (the y = 0 plane). */
+  ground: THREE.Object3D | null
   draw(aim: Vec2 | null, carry: number | undefined): void
 }
 
@@ -69,9 +75,13 @@ export default function AimView({ hole, ball, aim, carry, onAim, onUnsupported }
     const own = <T extends { dispose(): void }>(o: T): T => (owned.push(o), o)
     const flat = (m: THREE.Mesh) => { m.rotation.x = -Math.PI / 2; return m }
 
+    const terrain = hasTerrain(hole)
+    const groundY = (p: Vec2) => heightAt(hole, p)
+    const terrainMesh = scene.getObjectByName('terrain') ?? null
     const from = { x: bx, y: by }
+    const by0 = groundY(from)
     const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 900)
-    const { pos, look } = aimCamera(from, hole.pin)
+    const { pos, look } = aimCamera(from, hole.pin, groundY)
     camera.position.set(pos.x, pos.y, pos.z)
     camera.lookAt(look.x, look.y, look.z)
 
@@ -91,14 +101,28 @@ export default function AimView({ hole, ball, aim, carry, onAim, onUnsupported }
     aimMark.renderOrder = line.renderOrder = 10
     const ringMat = own(new THREE.MeshBasicMaterial({ color: COLORS.trail, transparent: true, opacity: 0.7, depthTest: false, depthWrite: false, side: THREE.DoubleSide }))
     // A thin ring of radius 1, scaled to the carry: nothing is rebuilt as the aim or the club changes.
-    const carryRing = flat(new THREE.Mesh(own(new THREE.RingGeometry(0.992, 1.008, 160)), ringMat))
-    carryRing.position.set(bx, MARK_Y, -by)
+    // On terrain the ring's vertices are laid on the ground instead (updated in place when the carry changes).
+    const ringGeom = own(new THREE.RingGeometry(0.992, 1.008, RING_SEGS))
+    const ringBase = terrain ? Float32Array.from((ringGeom.attributes.position as THREE.BufferAttribute).array) : null
+    const carryRing = flat(new THREE.Mesh(ringGeom, ringMat))
+    if (terrain) carryRing.rotation.x = 0
+    else carryRing.position.set(bx, MARK_Y, -by)
+    const drapeRing = (c: number) => {
+      if (!ringBase) return
+      const p = ringGeom.attributes.position as THREE.BufferAttribute
+      for (let i = 0; i < p.count; i++) {
+        const x = bx + ringBase[i * 3] * c, y = by + ringBase[i * 3 + 1] * c
+        p.setXYZ(i, x, groundY({ x, y }) + MARK_Y, -y)
+      }
+      p.needsUpdate = true
+      ringGeom.computeBoundingSphere()
+    }
     carryRing.renderOrder = 9
     scene.add(carryRing)
     scene.add(ballMesh, aimMark, line)
 
     const pinGroup = scene.getObjectByName('pin')
-    const pinV = new THREE.Vector3(hole.pin.x, 0, -hole.pin.y)
+    const pinV = new THREE.Vector3(hole.pin.x, groundY(hole.pin), -hole.pin.y)
     const resize = () => {
       const w = host.clientWidth || 360, h = host.clientHeight || 560
       renderer.setSize(w, h, false)
@@ -106,22 +130,27 @@ export default function AimView({ hole, ball, aim, carry, onAim, onUnsupported }
       camera.updateProjectionMatrix()
       // The flag never shrinks below a readable size, as in the shot camera.
       pinGroup?.scale.setScalar(screenScale(FLAG_H, camera.position.distanceTo(pinV), FOV, h, FLAG_MIN_PX))
-      const k = screenScale(BALL_R, Math.hypot(pos.x - bx, pos.y, pos.z + by), FOV, h, BALL_MIN_PX)
+      const k = screenScale(BALL_R, Math.hypot(pos.x - bx, pos.y - by0, pos.z + by), FOV, h, BALL_MIN_PX)
       ballMesh.scale.setScalar(k)
-      ballMesh.position.set(bx, 0.1 + BALL_R * k, -by)
+      // Over the stacked layers when flat; just off the terrain mesh otherwise.
+      ballMesh.position.set(bx, by0 + (terrain ? 0.02 : 0.1) + BALL_R * k, -by)
     }
     const draw = (a: Vec2 | null, c: number | undefined) => {
       aimMark.visible = line.visible = a !== null
       if (a) {
-        aimMark.position.set(a.x, MARK_Y, -a.y)
+        const ay = groundY(a)
+        aimMark.position.set(a.x, ay + MARK_Y, -a.y)
         const p = lineGeom.attributes.position as THREE.BufferAttribute
-        p.setXYZ(0, bx, MARK_Y, -by)
-        p.setXYZ(1, a.x, MARK_Y, -a.y)
+        p.setXYZ(0, bx, by0 + MARK_Y, -by)
+        p.setXYZ(1, a.x, ay + MARK_Y, -a.y)
         p.needsUpdate = true
         line.computeLineDistances()
       }
       carryRing.visible = c !== undefined && c > 0
-      if (carryRing.visible) carryRing.scale.setScalar(c as number)
+      if (carryRing.visible) {
+        if (terrain) drapeRing(c as number)
+        else carryRing.scale.setScalar(c as number)
+      }
       renderer.render(scene, camera)
     }
     const redraw = () => { resize(); draw(latest.current.aim, latest.current.carry) }
@@ -129,7 +158,7 @@ export default function AimView({ hole, ball, aim, carry, onAim, onUnsupported }
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(redraw) : null
     ro?.observe(host)
     window.addEventListener('resize', redraw)
-    liveRef.current = { camera, draw }
+    liveRef.current = { camera, ground: terrainMesh, draw }
 
     return () => {
       liveRef.current = null
@@ -159,7 +188,7 @@ export default function AimView({ hole, ball, aim, carry, onAim, onUnsupported }
     live.camera.updateProjectionMatrix()
     const x = ((e.clientX - r.left) / r.width) * 2 - 1
     const y = -(((e.clientY - r.top) / r.height) * 2 - 1)
-    const p = groundPoint(x, y, live.camera)
+    const p = groundPoint(x, y, live.camera, live.ground ?? undefined)
     if (p) onAim(p)
   }
 
