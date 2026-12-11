@@ -141,7 +141,7 @@ node scripts/course-terrain.mjs src/course/commonwealth.json [--no-trees]
    JSON:
 
 ```jsonc
-"terrain": {
+"terrainHeader": {
   "origin": { "x": -134, "y": -70 },  // first node, hole yards
   "cell": 2, "cols": 132, "rows": 357,
   "heights": { "offset": 0, "length": 47124 },          // Int16 cm, row-major, in the .bin
