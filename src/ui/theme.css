@@ -106,7 +106,9 @@ input[type='text'], input[type='number'] {
 /* One row where the panel is full width (a tablet or narrow window); two even rows of three in the 22rem sidebar and on a phone. */
 @media (min-width: 600px) and (max-width: 899px) { .shot-info { grid-template-columns: repeat(6, auto); justify-content: space-between; gap: 0.35rem; } }
 .info-cell { display: flex; flex-direction: column; gap: 0.15rem; }
-.info-value { font-family: var(--font-display); font-size: 1.15rem; white-space: nowrap; }
+.info-value { font-family: var(--font-display); font-size: 1.15rem; }
+.info-value .plays-like { font-size: 0.8em; overflow-wrap: anywhere; }
+.info-value .plays-like span { white-space: nowrap; }
 .clubs, .swings { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .swings { margin-top: 0.6rem; }
 .club { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: var(--touch); padding: 0 0.6rem; line-height: 1.15; }

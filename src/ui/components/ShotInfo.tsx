@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { Surface } from '../../engine/types'
 
 export const SURFACE_LABEL: Record<Surface, string> = {
@@ -8,7 +9,7 @@ export const SURFACE_LABEL: Record<Surface, string> = {
 type Props = { par: number; hole: number; lie: Surface; toPin: number; stroke: number; liePower?: string | null; /** Elevation-adjusted yards to the aim marker and the rise to it in feet (negative downhill). */ playsLike?: { yards: number; riseFt: number }; /** Yards to the placed aim marker; undefined until one is placed. */ toMark?: number }
 
 export function ShotInfo({ par, hole, lie, toPin, stroke, liePower, toMark, playsLike }: Props) {
-  const cell = (label: string, value: string, testId?: string) => (
+  const cell = (label: string, value: ReactNode, testId?: string) => (
     <div className="info-cell" key={label}>
       <span className="label">{label}</span>
       <span className="info-value" data-testid={testId}>{value}</span>
@@ -16,8 +17,9 @@ export function ShotInfo({ par, hole, lie, toPin, stroke, liePower, toMark, play
   )
   const flat = toMark === undefined ? '–' : `${Math.round(toMark)} yd`
   // The elevation readout only shows when it moves the number by 3 yd or more.
-  const plays = toMark !== undefined && playsLike && Math.abs(playsLike.yards - toMark) >= 3
-    ? `${Math.round(toMark)} · plays ${Math.round(playsLike.yards)} ${playsLike.riseFt > 0 ? '▲' : '▼'} ${Math.abs(playsLike.riseFt)} ft`
+  // The space after the dot is the break points are after the dot and after the plays figure, so a 110 px cell wraps cleanly and never overflows.
+  const plays: ReactNode = toMark !== undefined && playsLike && Math.abs(playsLike.yards - toMark) >= 3
+    ? <>{Math.round(toMark)} · <span className="plays-like"><span>plays {Math.round(playsLike.yards)}</span> <span>{playsLike.riseFt > 0 ? '▲' : '▼'} {Math.abs(playsLike.riseFt)} ft</span></span></>
     : flat
   return (
     <div className="shot-info" role="group" aria-label="Shot information">
