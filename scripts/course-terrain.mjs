@@ -28,7 +28,8 @@ const NODATA_BELOW = -9000 // 3DEP marks NoData with very large negative values
 const ATTRIBUTION = 'Data © OpenStreetMap contributors, ODbL 1.0 · Elevation and lidar: USGS 3D Elevation Program'
 const TERRAIN_SOURCE = 'USGS 3D Elevation Program (3DEP) 1 m DEM'
 // Trees (spec §9): canopy at least 4 m; close gaps of 2 m; drop stands under 25 m²; simplify to 1 yd.
-const TREE_MIN_M = 4, CLOSE_M = 2, MIN_STAND_M2 = 25, SIMPLIFY_M = YD_TO_M
+// Closing fills gaps up to about twice its radius: radius 1 px (1 m) closes gaps of 2 m.
+const TREE_MIN_M = 4, CLOSE_GAP_M = 2, MIN_STAND_M2 = 25, SIMPLIFY_M = YD_TO_M
 const VEGETATION = new Set([3, 4, 5]), NOT_CANOPY = new Set([2, 7, 9, 18]) // ground, noise, water, high noise
 // Without vegetation classes, roofs would read as canopy: keep only cells where at least this share of the first
 // returns in the 3 x 3 cells around them came with more returns (branches split the pulse; a roof does not).
@@ -372,7 +373,7 @@ function replaceTrees(lidar, g) {
 
   let mask = new Uint8Array(W * H)
   for (let k = 0; k < mask.length; k++) mask[k] = lidar.chm[k] >= TREE_MIN_M ? 1 : 0
-  mask = closeMask(mask, W, H, CLOSE_M)
+  mask = closeMask(mask, W, H, CLOSE_GAP_M / 2)
   for (let k = 0; k < mask.length; k++) mask[k] &= course1m[k]
   mask = dropSmallBlobs(mask, W, H, MIN_STAND_M2)
 
@@ -455,7 +456,8 @@ function bridge(outer, hole) {
 /** Canopy per node: the tallest 1 m cell in the node's 2 yd square (16 samples), Uint8 in 0.25 m units. */
 function holeCanopy(chm, g, frame, origin, cols, rows) {
   const out = new Uint8Array(cols * rows)
-  const offs = [-0.75, -0.25, 0.25, 0.75].map(f => f * CELL_YD)
+  // 4 x 4 samples at the centres of the node's own 2 yd square (half a cell each way).
+  const offs = [-0.75, -0.25, 0.25, 0.75].map(f => (f * CELL_YD) / 2)
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
     let m = 0
     for (const dy of offs) for (const dx of offs) {
