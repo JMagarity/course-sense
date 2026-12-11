@@ -15,6 +15,33 @@ export const TERRAIN_TEX_MAX_PHONE = 2048
  */
 export type TerrainPainter = (g: CanvasRenderingContext2D, pxPerYd: number) => void
 
+/** Grid nodes per mesh vertex: every node on desktop, every 2nd on phones. */
+export const meshStride = (phone: boolean): number => (phone ? 2 : 1)
+
+/**
+ * Height (yards) of the drawn terrain mesh at hole point `p`: bilinear over the mesh's vertices, every
+ * `stride`-th grid node. With stride 1 it is heightAt. The 3D views put the ball, pin and marks on this so they
+ * meet the surface that is drawn, not the finer grid the phone mesh skips. 0 without terrain.
+ */
+export function meshHeightAt(hole: Hole, p: { x: number; y: number }, stride: number): number {
+  const t = hole.terrain
+  if (!t || stride <= 1) return heightAt(hole, p)
+  const step = stride * t.cell
+  const segW = Math.max(1, Math.ceil((t.cols - 1) / stride))
+  const segH = Math.max(1, Math.ceil((t.rows - 1) / stride))
+  let fc = (p.x - t.origin.x) / step
+  let fr = (p.y - t.origin.y) / step
+  fc = fc < 0 ? 0 : fc > segW ? segW : fc
+  fr = fr < 0 ? 0 : fr > segH ? segH : fr
+  const c0 = Math.min(Math.floor(fc), segW - 1), r0 = Math.min(Math.floor(fr), segH - 1)
+  const tc = fc - c0, tr = fr - r0
+  const node = (c: number, r: number) => heightAt(hole, { x: t.origin.x + c * step, y: t.origin.y + r * step })
+  const h00 = node(c0, r0), h10 = node(c0 + 1, r0), h01 = node(c0, r0 + 1), h11 = node(c0 + 1, r0 + 1)
+  const a = h00 + (h10 - h00) * tc
+  const b = h01 + (h11 - h01) * tc
+  return a + (b - a) * tr
+}
+
 /**
  * A mesh over the hole's terrain grid (bounds plus margin), in three coordinates (x = hole x, y = height,
  * z = -hole y): one vertex per grid node (every 2nd node on phones), true scale. The surfaces are painted onto
@@ -23,7 +50,7 @@ export type TerrainPainter = (g: CanvasRenderingContext2D, pxPerYd: number) => v
 export function buildTerrainMesh(hole: Hole, paint: TerrainPainter | null, phone: boolean): { mesh: THREE.Mesh; dispose(): void } {
   const t = hole.terrain
   if (!t) throw new Error('buildTerrainMesh: the hole has no terrain')
-  const step = phone ? 2 : 1
+  const step = meshStride(phone)
   const segW = Math.max(1, Math.ceil((t.cols - 1) / step))
   const segH = Math.max(1, Math.ceil((t.rows - 1) / step))
   const w = segW * step * t.cell, h = segH * step * t.cell
@@ -45,6 +72,7 @@ export function buildTerrainMesh(hole: Hole, paint: TerrainPainter | null, phone
 
   // The texture covers the grid's own extent; the mesh's UVs (0..1 over w, h) match it.
   let texture: THREE.CanvasTexture | null = null
+  let painted: HTMLCanvasElement | null = null
   if (paint) {
     const cap = phone ? TERRAIN_TEX_MAX_PHONE : TERRAIN_TEX_MAX
     const px = Math.min(TERRAIN_PX_PER_YD, cap / Math.max(w, h))
@@ -59,6 +87,7 @@ export function buildTerrainMesh(hole: Hole, paint: TerrainPainter | null, phone
       g.setTransform(canvas.width / w, 0, 0, -canvas.height / h, -x0 * (canvas.width / w), (y0 + h) * (canvas.height / h))
       paint(g, px)
       g.setTransform(1, 0, 0, 1, 0, 0)
+      painted = canvas
       texture = new THREE.CanvasTexture(canvas)
       texture.colorSpace = THREE.SRGBColorSpace
       texture.anisotropy = 8
@@ -77,6 +106,8 @@ export function buildTerrainMesh(hole: Hole, paint: TerrainPainter | null, phone
       geometry.dispose()
       material.dispose()
       texture?.dispose()
+      // Release the 2D canvas's memory now (iOS Safari holds it until the canvas is shrunk).
+      if (painted) painted.width = painted.height = 0
     },
   }
 }

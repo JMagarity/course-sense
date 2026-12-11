@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { screenScale } from '../anim/scale'
-import { hasTerrain, heightAt } from '../engine/terrain'
+import { hasTerrain } from '../engine/terrain'
 import type { Hole, Vec2 } from '../engine/types'
 import { aimCamera, groundPoint } from './aimRig'
 import { buildScene } from './buildScene'
@@ -70,13 +70,12 @@ export default function AimView({ hole, ball, aim, carry, onAim, onUnsupported }
     renderer.domElement.style.cssText = 'display:block;width:100%;height:100%'
     host.appendChild(renderer.domElement)
 
-    const { scene, dispose: disposeScene } = buildScene(hole)
+    const { scene, ground: groundY, dispose: disposeScene } = buildScene(hole)
     const owned: { dispose(): void }[] = []
     const own = <T extends { dispose(): void }>(o: T): T => (owned.push(o), o)
     const flat = (m: THREE.Mesh) => { m.rotation.x = -Math.PI / 2; return m }
 
     const terrain = hasTerrain(hole)
-    const groundY = (p: Vec2) => heightAt(hole, p)
     const terrainMesh = scene.getObjectByName('terrain') ?? null
     const from = { x: bx, y: by }
     const by0 = groundY(from)

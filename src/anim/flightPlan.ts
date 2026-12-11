@@ -61,6 +61,20 @@ const lerp2 = (a: Vec2, b: Vec2, u: number): Vec2 => ({ x: lerp(a.x, b.x, u), y:
 const easeOut = (u: number) => 1 - (1 - u) ** 3
 const arc = (h: number, u: number) => 4 * h * u * (1 - u)
 
+/**
+ * Height (yards) of the ball a fraction `u` of the way through a flight from ground height `g0` to `gL`:
+ * a parabola from g0 to gL whose top is `apex` over the higher of the two, so a ball always rises after
+ * launch and comes down onto the landing. On level ground it is exactly the flat arc, offset by the ground.
+ */
+export function arcHeight(g0: number, gL: number, apex: number, u: number): number {
+  if (g0 === gL) return g0 + arc(apex, u)
+  const H = Math.max(g0, gL) + apex
+  const a = Math.sqrt(H - g0), b = Math.sqrt(H - gL)
+  const top = a / (a + b)
+  const k = a + b
+  return H - k * k * (u - top) * (u - top)
+}
+
 type Seg = { phase: FlightPhase; d: number; pos: (u: number) => Point3 }
 
 /** The point a fraction `f` of the way along a polyline, by length. */
@@ -138,14 +152,14 @@ export function flightPlan(from: Vec2, shot: ShotInput, result: ShotResult, wind
     const cut = result.carryPoint
     const gT = ground(target)
     const gCut = ground(cut)
-    const zCut = lerp(g0, gT, frac) + arc(apex, frac)
+    const zCut = arcHeight(g0, gT, apex, frac)
     const fall = Math.max(0, zCut - gCut)
-    segs.push({ phase: 'flight', d: flightD * frac, pos: u => p3(bowAt(lerp2(from, target, frac * u), u, frac), lerp(g0, gT, frac * u) + arc(apex, frac * u)) })
+    segs.push({ phase: 'flight', d: flightD * frac, pos: u => p3(bowAt(lerp2(from, target, frac * u), u, frac), arcHeight(g0, gT, apex, frac * u)) })
     segs.push({ phase: 'drop', d: TREE_DROP + 0.12 * Math.sqrt(fall), pos: u => p3(cut, gCut + fall * (1 - u * u)) })
   } else {
     const land = result.carryPoint
     const gL = ground(land)
-    segs.push({ phase: 'flight', d: flightD, pos: u => p3(bowAt(lerp2(from, land, u), u), lerp(g0, gL, u) + arc(apex, u)) })
+    segs.push({ phase: 'flight', d: flightD, pos: u => p3(bowAt(lerp2(from, land, u), u), arcHeight(g0, gL, apex, u)) })
     const scale = hazard ? 0 : bounceScale(result.end.surface)
     // The ground track from the landing to the rest: the engine's roll path on terrain (ending at rest),
     // else the straight line.

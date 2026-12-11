@@ -53,6 +53,21 @@ const TERRAIN_LIFT = 0.02
 function puttsOnGround(p: PuttPlan, ground: (q: Vec2) => number): PuttPlan {
   return { ...p, at: (t) => { const q = p.at(t); return { x: q.x, y: q.y, z: q.z + ground(q) } } }
 }
+
+/**
+ * The flight moved from the engine's ground (heightAt) onto the drawn mesh's: the same height over the ground,
+ * so the bounce and roll meet the surface even where a phone mesh skips grid nodes.
+ */
+function flightOnMesh(f: FlightPlan, hole: Hole, ground: (q: Vec2) => number): FlightPlan {
+  return {
+    ...f,
+    at: (t) => {
+      const s = f.at(t)
+      const q = s.pos
+      return { ...s, pos: { x: q.x, y: q.y, z: q.z - heightAt(hole, q) + ground(q) } }
+    },
+  }
+}
 const pageVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b)
@@ -133,7 +148,7 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
     renderer.domElement.style.cssText = 'display:block;width:100%;height:100%'
     host.appendChild(renderer.domElement)
 
-    const { scene, dispose: disposeScene } = buildScene(hole)
+    const { scene, ground, dispose: disposeScene } = buildScene(hole)
     const owned: { dispose(): void }[] = []
     const own = <T extends { dispose(): void }>(o: T): T => (owned.push(o), o)
 
@@ -173,13 +188,17 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
     window.addEventListener('resize', resize)
 
     const terrain = hasTerrain(hole)
-    const ground = (p: Vec2) => heightAt(hole, p)
     const lift = terrain ? TERRAIN_LIFT : FLAT_LIFT
     const shadowY = terrain ? TERRAIN_LIFT + 0.01 : 0.11
     const fallbackDir = unit(hole.tee, hole.pin, { x: 0, y: 1 })
     const timeline = (f: FlightPlan | null, p: PuttPlan | null): Timeline =>
-      makeTimeline(f, p && terrain ? puttsOnGround(p, ground) : p, holdAtRef.current ?? hole.tee, hole.pin, fallbackDir, ground)
+      makeTimeline(
+        f && terrain ? flightOnMesh(f, hole, ground) : f,
+        p && terrain ? puttsOnGround(p, ground) : p,
+        holdAtRef.current ?? hole.tee, hole.pin, fallbackDir, ground)
     let tl = timeline(null, null)
+    /** The plans as handed in (tl holds them moved onto the ground on terrain holes). */
+    let shown: { f: FlightPlan | null; p: PuttPlan | null } = { f: null, p: null }
     const rig = new CameraRig(hole.pin, tl.dir0, ground)
 
     const ballV = new THREE.Vector3()
@@ -263,10 +282,11 @@ export default function ShotViewer({ hole, wind, flight, putts, holdAt, onDone, 
 
     const setPlan = (f: FlightPlan | null, p: PuttPlan | null) => {
       if (disposed || (!f && !p)) return // no plan yet: keep holding
-      if (f === tl.flight && p === tl.putts) return
+      if (f === shown.f && p === shown.p) return
       cancelAnimationFrame(raf)
       const snap = framesDrawn <= 1
       tl = timeline(f, p)
+      shown = { f, p }
       rig.setLine(tl.dir0)
       trailN = 0
       trailIdx = 0

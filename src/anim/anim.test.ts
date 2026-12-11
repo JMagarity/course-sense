@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { APEX_PER_CARRY, flightPlan, cosmeticSeed, MAX_DURATION, type FlightPlan } from './flightPlan'
+import { APEX_PER_CARRY, arcHeight, flightPlan, cosmeticSeed, MAX_DURATION, type FlightPlan } from './flightPlan'
 import { puttPlan, SINK_DEPTH, SINK_TIME } from './puttPlan'
 import { dist } from '../engine/geometry'
 import { windEffect, type Wind } from '../engine/wind'
@@ -415,15 +415,16 @@ describe('flightPlan on terrain', () => {
     expect(plan.at(plan.duration - 1e-6).pos.z).toBeCloseTo(tilt(r.rest), 3)
   })
 
-  it('the arc rides the line from the start height to the landing height', () => {
+  it('the flight is arcHeight from the start height to the landing height', () => {
     const r = result()
     const plan = flightPlan(OPEN_FAIRWAY_BALL.pos, shot, r, undefined, tilt)
     const flat = flightPlan(OPEN_FAIRWAY_BALL.pos, shot, r)
     const t0 = 0.4 // end of the hold
+    const apex = Math.max(...[0.25, 0.5, 0.75].map((u) => flat.at(t0 + (flat.landAt - t0) * u).pos.z / (4 * u * (1 - u))))
     for (const u of [0.25, 0.5, 0.75]) {
       const t = t0 + (plan.landAt - t0) * u
       const g0 = tilt(OPEN_FAIRWAY_BALL.pos), g1 = tilt(r.carryPoint)
-      expect(plan.at(t).pos.z).toBeCloseTo(flat.at(t).pos.z + g0 + (g1 - g0) * u, 6)
+      expect(plan.at(t).pos.z).toBeCloseTo(arcHeight(g0, g1, apex, u), 6)
     }
   })
 
@@ -444,5 +445,26 @@ describe('flightPlan on terrain', () => {
       expect(s.pos.z).toBeCloseTo(tilt(s.pos), 9)
     }
     expect(rolled).toBeGreaterThan(5)
+  })
+})
+
+describe('arcHeight', () => {
+  const zs = (g0: number, gL: number, apex: number) => Array.from({ length: 1001 }, (_, i) => arcHeight(g0, gL, apex, i / 1000))
+  it('is exactly the flat arc on flat ground', () => {
+    for (const u of [0, 0.1, 0.37, 0.5, 0.9, 1]) expect(arcHeight(0, 0, 30, u)).toBe(4 * 30 * u * (1 - u))
+  })
+  it('starts at g0, ends at gL, peaks at max(g0, gL) + apex', () => {
+    for (const [g0, gL] of [[0, -15], [0, 15], [4, 9], [-3, -20]]) {
+      const z = zs(g0, gL, 3)
+      expect(z[0]).toBeCloseTo(g0, 9)
+      expect(z[1000]).toBeCloseTo(gL, 9)
+      expect(Math.max(...z)).toBeCloseTo(Math.max(g0, gL) + 3, 5)
+    }
+  })
+  it('a chip down a 15 yd drop rises after launch', () => {
+    expect(arcHeight(0, -15, 3, 0.01)).toBeGreaterThan(0)
+  })
+  it('a chip up 15 yd lands descending', () => {
+    expect(arcHeight(0, 15, 3, 1) - arcHeight(0, 15, 3, 0.999)).toBeLessThan(0)
   })
 })

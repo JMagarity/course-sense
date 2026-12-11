@@ -1,9 +1,9 @@
 import * as THREE from 'three'
 import { pointInPolygon, surfaceAt } from '../engine/geometry'
-import { hasTerrain, heightAt } from '../engine/terrain'
+import { hasTerrain } from '../engine/terrain'
 import type { Area, Hole, Surface, Vec2 } from '../engine/types'
 import { COLORS, FLAG_H, FOG, HEMI_INTENSITY, LAYER_GAP, STAKE_SPACING, SUN_INTENSITY, YARDS_PER_TREE_AREA } from './style'
-import { buildTerrainMesh, lowestEdge, type TerrainPainter } from './terrainMesh'
+import { buildTerrainMesh, lowestEdge, meshHeightAt, meshStride, type TerrainPainter } from './terrainMesh'
 
 /** Seeded random in (0,1), the same generator the look reference used. */
 export function rng(seed: number): () => number {
@@ -134,7 +134,11 @@ function surfacePainter(hole: Hole): TerrainPainter {
   }
 }
 
-export function buildScene(hole: Hole): { scene: THREE.Scene; dispose(): void } {
+/**
+ * The hole's 3D scene. `ground` is the height of the drawn ground under a hole point (yards): the terrain
+ * mesh as built for this device, or 0 on a flat hole. The views put the ball, marks and cameras on it.
+ */
+export function buildScene(hole: Hole): { scene: THREE.Scene; ground: (p: Vec2) => number; dispose(): void } {
   const scene = new THREE.Scene()
   const disposables: { dispose(): void }[] = []
   const track = <T extends { dispose(): void }>(o: T): T => (disposables.push(o), o)
@@ -167,8 +171,9 @@ export function buildScene(hole: Hole): { scene: THREE.Scene; dispose(): void } 
   }
 
   const terrain = hasTerrain(hole)
-  /** Height of the ground under a hole point: the terrain, or 0 (the flat layers add their own gaps). */
-  const groundY = (p: Vec2) => heightAt(hole, p)
+  /** Height of the drawn ground under a hole point: the terrain mesh, or 0 (the flat layers add their own gaps). */
+  const stride = meshStride(phone)
+  const groundY = (p: Vec2) => meshHeightAt(hole, p, stride)
 
   // Base ground, well past the hole so the horizon is fogged grass. With terrain it sits just under the
   // lowest edge of the terrain mesh, so there is no gap at the horizon.
@@ -317,6 +322,7 @@ export function buildScene(hole: Hole): { scene: THREE.Scene; dispose(): void } 
 
   return {
     scene,
+    ground: groundY,
     dispose() {
       for (const d of disposables) d.dispose()
       scene.traverse((o) => { if (o instanceof THREE.InstancedMesh) o.dispose() })

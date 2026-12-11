@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { openFairwayHole as hole } from '../course/fixtures'
 import { heightAt } from '../engine/terrain'
-import { withFlat, withPlane } from '../engine/__fixtures__/terrainHoles'
+import { withFlat, withPlane, withTerrain } from '../engine/__fixtures__/terrainHoles'
 import { aimCamera, groundPoint } from './aimRig'
 import { buildScene } from './buildScene'
-import { buildTerrainMesh } from './terrainMesh'
+import { buildTerrainMesh, meshHeightAt } from './terrainMesh'
 import { FOV, LAYER_GAP } from './style'
 
 /** A 2D context that records nothing: enough for the painter and CanvasTexture in jsdom. */
@@ -72,6 +72,9 @@ describe('buildTerrainMesh', () => {
     expect(g).toHaveBeenCalled()
     expect(mm).toHaveBeenCalled()
     expect(tx).toHaveBeenCalled()
+    // The 2D canvas is released too (iOS Safari keeps canvas memory until it is shrunk).
+    expect(canvas.width).toBe(0)
+    expect(canvas.height).toBe(0)
 
     // A huge grid is capped: 4096 on desktop, 2048 on phones.
     const big = { ...sloped, terrain: { ...t, cols: 3000, rows: 40, heights: new Float32Array(3000 * 40) } }
@@ -86,7 +89,53 @@ describe('buildTerrainMesh', () => {
   })
 })
 
+describe('meshHeightAt', () => {
+  const bumpy = withTerrain(hole, (x, y) => 3 * Math.sin(x / 7) + 2 * Math.cos(y / 5))
+
+  it('matches the mesh vertex heights on phones (every 2nd node), and heightAt with stride 1', () => {
+    const { mesh, dispose } = buildTerrainMesh(bumpy, null, true)
+    const pos = mesh.geometry.attributes.position as THREE.BufferAttribute
+    for (let i = 0; i < pos.count; i += 37) {
+      const p = { x: pos.getX(i), y: -pos.getZ(i) }
+      expect(meshHeightAt(bumpy, p, 2)).toBeCloseTo(pos.getY(i), 5)
+    }
+    dispose()
+    const q = { x: 13.3, y: 201.7 }
+    expect(meshHeightAt(bumpy, q, 1)).toBe(heightAt(bumpy, q))
+  })
+
+  it('between phone vertices it follows the coarse grid, not the fine one', () => {
+    const t = bumpy.terrain!
+    // Midway between two phone vertices sits a fine node the phone mesh skips.
+    const p = { x: t.origin.x + 3 * t.cell, y: t.origin.y + 4 * t.cell }
+    const a = heightAt(bumpy, { x: p.x - t.cell, y: p.y }), b = heightAt(bumpy, { x: p.x + t.cell, y: p.y })
+    expect(meshHeightAt(bumpy, p, 2)).toBeCloseTo((a + b) / 2, 5)
+  })
+
+  it('is 0 without terrain', () => {
+    expect(meshHeightAt(hole, { x: 1, y: 2 }, 2)).toBe(0)
+  })
+})
+
 describe('buildScene with terrain', () => {
+  it('on a phone, the pin sits on the decimated mesh (the ground function buildScene returns)', () => {
+    const dpr = window.devicePixelRatio, w = window.innerWidth
+    Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true })
+    Object.defineProperty(window, 'innerWidth', { value: 375, configurable: true })
+    try {
+      const bumpy = withTerrain(hole, (x, y) => 3 * Math.sin(x / 7) + 2 * Math.cos(y / 5))
+      const { scene, ground, dispose } = buildScene(bumpy)
+      const want = meshHeightAt(bumpy, hole.pin, 2)
+      expect(Math.abs(want - heightAt(bumpy, hole.pin))).toBeGreaterThan(1e-3)
+      expect(scene.getObjectByName('pin')!.position.y).toBeCloseTo(want, 6)
+      expect(ground(hole.pin)).toBeCloseTo(want, 9)
+      dispose()
+    } finally {
+      Object.defineProperty(window, 'devicePixelRatio', { value: dpr, configurable: true })
+      Object.defineProperty(window, 'innerWidth', { value: w, configurable: true })
+    }
+  })
+
   it('builds in jsdom with a mesh named terrain and the pin on the ground', () => {
     const { scene, dispose } = buildScene(sloped)
     const terrain = scene.getObjectByName('terrain')
