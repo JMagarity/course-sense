@@ -1,12 +1,13 @@
 // Speed check for building a hole's value grid. Run on its own (`npm run test:perf`), not in the
 // main suite: with every test file running in parallel the machine is busy and the timing says
 // nothing about the code.
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeAll } from 'vitest'
 import { buildValueGrid } from './valueGrid'
 import { buildBag } from './player'
 import type { SimContext } from './shot'
-import type { ClubId, Hole } from './types'
+import type { ClubId, Course, Hole } from './types'
 import { loadCourse } from '../course/course'
+import { attachTerrain } from './terrain'
 
 const ALL: ClubId[] = ['D', '3W', '5W', '4i', '5i', '6i', '7i', '8i', '9i', 'PW', 'GW', 'SW', 'LW', 'P']
 const ctxFor = (hole: Hole, handicap: number): SimContext =>
@@ -22,6 +23,29 @@ describe('performance', () => {
       const g = buildValueGrid(ctx, { seed: 1 })
       const ms = performance.now() - t0
       console.log(`buildValueGrid hole ${hole.number}: ${ms.toFixed(0)} ms, ${g.cols}x${g.rows} cells`)
+      expect(g.holeNumber).toBe(number)
+      expect(ms).toBeLessThan(4000)
+    })
+  }
+  // Commonwealth holes 7 and 10 are hilly: terrain carry and slope roll are all in the hot path.
+  let commonwealth: Course
+  beforeAll(async () => {
+    // No node typings in this project: import fs through a variable so tsc stays quiet.
+    const nodeFs = 'node:fs'
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(p: string): Uint8Array }
+    const buf = fs.readFileSync('src/course/commonwealth.terrain.bin')
+    const bin = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer
+    commonwealth = attachTerrain(loadCourse('Commonwealth National Golf Club'), bin)
+  })
+  for (const number of [7, 10]) {
+    it(`builds Commonwealth hole ${number} (terrain) for an 18 handicap in under 4 s`, () => {
+      const hole = commonwealth.holes[number - 1]
+      expect(hole.terrain).toBeDefined()
+      const ctx = ctxFor(hole, 18)
+      const t0 = performance.now()
+      const g = buildValueGrid(ctx, { seed: 1 })
+      const ms = performance.now() - t0
+      console.log(`buildValueGrid Commonwealth hole ${hole.number}: ${ms.toFixed(0)} ms, ${g.cols}x${g.rows} cells`)
       expect(g.holeNumber).toBe(number)
       expect(ms).toBeLessThan(4000)
     })

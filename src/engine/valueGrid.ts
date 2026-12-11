@@ -4,6 +4,7 @@
 import type { BallState, ClubId, ShotInput, Surface, Swing, Vec2 } from './types'
 import type { ClubSpec } from './player'
 import { allowedSwings, NO_PUNCH_CLUBS, simulateShot, type SimContext } from './shot'
+import { playsLike as elevationPlaysLike } from './terrain'
 import { dist, lineBlocked, surfaceAt } from './geometry'
 import { makeRng, type Rng } from './rng'
 import { seedE } from './data/baseline'
@@ -155,7 +156,7 @@ type CellPlan = { options: ShotInput[]; inPlay: boolean }
  */
 export function planCell(ctx: SimContext, ball: BallState, inPlay: boolean, center: Vec2): CellPlan {
   const { hole, bag } = ctx
-  const d = dist(ball.pos, hole.pin)
+  const d = elevationPlaysLike(hole, ball.pos, hole.pin) // plays-like: club matching and the range rule
   const clubs = bag.clubs.filter(c => c.id !== 'P')
   const swingCache = new Map<ClubId, Swing[]>()
   const swingsOf = (id: ClubId): Swing[] => {

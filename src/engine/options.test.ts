@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { candidateOptions, chipOutAim, clearLineAim, layupSpots, lineBlocked } from './options'
 import { buildBag } from './player'
 import { dist, surfaceAt } from './geometry'
+import { withFlat, withPlane } from './__fixtures__/terrainHoles'
 import type { SimContext } from './shot'
 import type { ClubId, Hole } from './types'
 import {
@@ -130,5 +131,26 @@ describe('escape aims (Task 7 ruling H)', () => {
     const toOut = opts.filter(o => dist(o.aim, out) < 1)
     expect(toOut.some(o => o.swing === 'full')).toBe(true)
     expect(toOut.some(o => o.swing === 'punch')).toBe(true)
+  })
+})
+
+describe('candidateOptions with terrain (plays-like distance)', () => {
+  const ball = { pos: { x: 0, y: 250 }, surface: 'fairway' as const } // 150 yd from the pin
+  const carryOf = (id: ClubId, hole: Hole) =>
+    ctxFor(hole, 18).bag.clubs.find(c => c.id === id)!.carry
+  const longestFull = (hole: Hole) => Math.max(
+    ...candidateOptions(ctxFor(hole, 18), ball, null).filter(o => o.swing === 'full').map(o => carryOf(o.club, hole)))
+
+  it('an uphill approach offers a longer club than the bare hole', () => {
+    const bare = longestFull(openFairwayHole)
+    const uphill = longestFull(withPlane(openFairwayHole, 0, 0.08))
+    expect(uphill).toBeGreaterThan(bare)
+  })
+
+  it('leaves the bare hole option list exactly as before', () => {
+    expect(candidateOptions(ctxFor(openFairwayHole, 18), ball, null)).toMatchSnapshot()
+    // A flat terrain grid plays like no terrain at all.
+    expect(candidateOptions(ctxFor(withFlat(openFairwayHole), 18), ball, null))
+      .toEqual(candidateOptions(ctxFor(openFairwayHole, 18), ball, null))
   })
 })

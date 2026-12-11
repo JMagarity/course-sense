@@ -2,6 +2,7 @@
 import type { BallState, Hole, ShotInput, Surface, Swing, Vec2 } from './types'
 import type { ClubSpec } from './player'
 import { allowedSwings, type SimContext } from './shot'
+import { playsLike as elevationPlaysLike } from './terrain'
 import { bearing, dist, lineBlocked, pointInPolygon, project, surfaceAt } from './geometry'
 import type { ValueGrid } from './valueGrid'
 
@@ -246,7 +247,7 @@ export function chipOutClub(
  */
 export function candidateOptions(ctx: SimContext, ball: BallState, grid: ValueGrid | null): ShotInput[] {
   const { hole } = ctx
-  const d = dist(ball.pos, hole.pin)
+  const d = elevationPlaysLike(hole, ball.pos, hole.pin) // plays-like: club matching and the range rule
   const clubs = ctx.bag.clubs.filter(c => c.id !== 'P')
   const teeShot = ball.surface === 'tee' && hole.par !== 3
   const center = greenCenter(hole)
