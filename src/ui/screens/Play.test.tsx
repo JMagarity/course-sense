@@ -1130,3 +1130,59 @@ describe('Play terrain loading', () => {
     vi.unstubAllGlobals()
   })
 })
+
+describe('Play terrain map', () => {
+  async function realTerrain() {
+    const real = loadCourse('Commonwealth National Golf Club')
+    resetTerrainLoader()
+    const nodeFs = 'node:fs'
+    const fsm = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(p: string): Uint8Array }
+    const raw = fsm.readFileSync('src/course/commonwealth.terrain.bin')
+    const buf = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, arrayBuffer: async () => buf }) as unknown as Response))
+    saveActiveRound(newRound(real, profile, 4242))
+    return real
+  }
+
+  it('shows contours and a plays-like readout on a terrain hole', async () => {
+    await realTerrain()
+    const client = fakeClient()
+    const view = render(<Play client={client} onExit={() => {}} animate={false} />)
+    await waitFor(() => expect(screen.queryByText(/walking to the tee/i)).toBeNull())
+    const svg = view.container.querySelector('svg.holemap') as SVGSVGElement
+    expect(svg.querySelector('path.contour')).not.toBeNull()
+    const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: vb[2], height: vb[3] } as DOMRect)
+    // Aim at a few spots; some are bound to rise or fall by 3 yd of plays-like.
+    const seen: string[] = []
+    for (const [x, y] of [[50, 20], [50, 80], [20, 50], [80, 50], [50, 50]]) {
+      fireEvent.click(svg, { clientX: x, clientY: y })
+      seen.push(screen.getByTestId('to-mark').textContent ?? '')
+    }
+    expect(seen.some(t => /^\d+ · plays \d+ [▲▼] \d+ ft$/.test(t))).toBe(true)
+    vi.unstubAllGlobals()
+  })
+
+  it('the 2D flight runs tee, carry, then the roll without doubling back', async () => {
+    await realTerrain()
+    const hole = loadCourse('Commonwealth National Golf Club').holes[0]
+    const from = { x: hole.tee.x, y: hole.tee.y }
+    const carry = { x: from.x, y: from.y + 200 }
+    const roll = [carry, { x: from.x, y: from.y + 215 }, { x: from.x, y: from.y + 228 }]
+    const end = { pos: roll[2], surface: 'fairway' as const }
+    const o = outcomeTo(end.pos.x, end.pos.y, { carryPoint: carry, path: [from, carry, end.pos], rollPath: roll, end, rest: end.pos })
+    const client = { init: vi.fn(async () => {}), loadHole: vi.fn(async () => {}), hit: vi.fn(async () => o) } satisfies PlayClient
+    saveSettings({ ...defaultSettings(), shotCamera: false })
+    const view = render(<Play client={client} onExit={() => {}} />)
+    await waitFor(() => expect(screen.queryByText(/walking to the tee/i)).toBeNull())
+    const svg = view.container.querySelector('svg.holemap') as SVGSVGElement
+    const vb = svg.getAttribute('viewBox')!.split(' ').map(Number)
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: vb[2], height: vb[3] } as DOMRect)
+    fireEvent.click(svg, { clientX: 50, clientY: 50 })
+    pickClub()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^hit$/i })) })
+    const pts = view.container.querySelector('polyline.flight')!.getAttribute('points')!.split(' ').map(s => s.split(',').map(Number))
+    expect(pts).toEqual([[from.x, 0 - from.y], [carry.x, -carry.y], [roll[1].x, -roll[1].y], [roll[2].x, -roll[2].y]])
+    vi.unstubAllGlobals()
+  })
+})

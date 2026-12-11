@@ -383,7 +383,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
         setAim(null)
         setChoice(null)
         // The 2D flight only plays when the ball is still on this hole's map.
-        if (map2d && animate && !next.holeEnd) setFlight(out.result.rollPath ? [...out.result.path, ...out.result.rollPath] : out.result.path)
+        if (map2d && animate && !next.holeEnd) setFlight(out.result.rollPath && out.result.rollPath.length >= 2 ? [from.pos, out.result.carryPoint, ...out.result.rollPath.slice(1)] : out.result.path)
       }
       if (key && cameraKey.current === key) {
         const n = out.result.putts

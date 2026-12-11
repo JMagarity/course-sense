@@ -133,10 +133,10 @@ export function HoleMap({ hole, ball, aim, onAim, flight, carry, snapshot, sg }:
       {hole.areas.map((a, i) => (
         <polygon key={i} points={a.points.map(sv).join(' ')} fill={PATTERN[a.surface] ?? FILL[a.surface]} />
       ))}
-      {contours && (
+      {contours && (contours.minor || contours.major) && (
         <>
-          <path className="contour" d={contours.minor} fill="none" stroke="var(--contour)" strokeWidth={0.25 * unit} strokeOpacity={0.35} />
-          <path className="contour" d={contours.major} fill="none" stroke="var(--contour)" strokeWidth={0.45 * unit} strokeOpacity={0.5} />
+          <path className="contour" d={contours.minor} fill="none" stroke="var(--contour)" strokeWidth={0.25 * unit} strokeOpacity={0.45} />
+          <path className="contour" d={contours.major} fill="none" stroke="var(--contour)" strokeWidth={0.45 * unit} strokeOpacity={0.7} />
         </>
       )}
       {sg && <SgLayer map={sg.map} unit={unit} />}
