@@ -15,6 +15,8 @@ export type Hole = {
   bounds: { min: Vec2; max: Vec2 }
   /** Decision-feature tags (see FEATURE_TAGS in course/course.ts). */
   features?: string[]
+  /** Real courses: the tee in the course's local yards and the turn (radians) that put tee-to-pin up. The app ignores it. */
+  geo?: { tee: Vec2; theta: number }
 }
 
 export type Course = {
@@ -24,6 +26,8 @@ export type Course = {
   source?: string
   /** Credit the data's licence requires, shown with the course. */
   attribution?: string
+  /** Real courses: the lat/lon that is (0, 0) in the course's local yards. The app ignores it. */
+  geo?: { lat0: number; lon0: number }
 }
 
 export type ClubId =

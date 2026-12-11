@@ -12,6 +12,7 @@
 // Only the hole's own green is green; other greens in view become fairway (short grass).
 // Data © OpenStreetMap contributors, ODbL 1.0.
 import fs from 'node:fs'
+import { makeProjection, holeFrame } from './lib/geo.mjs'
 
 const [, , inPath, outPath, name, parArg = ''] = process.argv
 const parOverride = Object.fromEntries(parArg.split(',').filter(Boolean).map(kv => kv.split('=').map(Number)))
@@ -41,11 +42,7 @@ if (!course) throw new Error('no leisure=golf_course boundary in the download')
 const cLL = course.nds.map(id => nodes.get(id)).filter(Boolean)
 const lat0 = cLL.reduce((s, p) => s + p.lat, 0) / cLL.length
 const lon0 = cLL.reduce((s, p) => s + p.lon, 0) / cLL.length
-const YD = 1 / 0.9144
-const toXY = ({ lat, lon }) => ({
-  x: (lon - lon0) * 111320 * Math.cos((lat0 * Math.PI) / 180) * YD,
-  y: (lat - lat0) * 110540 * YD,
-})
+const { toXY } = makeProjection(lat0, lon0)
 const ringOf = ids => ids.map(id => nodes.get(id)).filter(Boolean).map(toXY)
 
 /** Joins way node lists that share end nodes into closed rings (multipolygon outers). */
@@ -158,8 +155,7 @@ for (const line of holeLines.sort((a, b) => +a.tags.ref - +b.tags.ref)) {
   if (greenF.d > 0) notes.push(`hole ${number}: line end not on a green; pin at the nearest green's middle (${Math.round(greenF.d)} yd away)`)
   // Turn so tee -> pin points up.
   const th = Math.atan2(pinG.x - teeG.x, pinG.y - teeG.y)
-  const c = Math.cos(th), s = Math.sin(th)
-  const local = p => ({ x: (p.x - teeG.x) * c - (p.y - teeG.y) * s, y: (p.x - teeG.x) * s + (p.y - teeG.y) * c })
+  const local = holeFrame(teeG, th).toLocal
   const pin = local(pinG)
   const lineL = [{ x: 0, y: 0 }, ...pts.map(local), pin]
   const min = { x: Math.floor(Math.min(...lineL.map(p => p.x)) - SIDE), y: -BEHIND }
@@ -193,10 +189,10 @@ for (const line of holeLines.sort((a, b) => +a.tags.ref - +b.tags.ref)) {
     par = len <= 250 ? 3 : len <= 480 ? 4 : 5
     notes.push(`hole ${number}: par not mapped; ${par} from its ${Math.round(len)} yd`)
   }
-  holes.push({ number, par, tee: { x: 0, y: 0 }, pin: round1(pin), features: [], bounds: { min, max }, areas })
+  holes.push({ number, par, tee: { x: 0, y: 0 }, pin: round1(pin), features: [], bounds: { min, max }, areas, geo: { tee: round1(teeG), theta: th } })
 }
 
-const out = { name, source: 'OpenStreetMap', attribution: 'Data © OpenStreetMap contributors, ODbL 1.0', holes }
+const out = { name, source: 'OpenStreetMap', attribution: 'Data © OpenStreetMap contributors, ODbL 1.0', geo: { lat0, lon0 }, holes }
 fs.writeFileSync(outPath, JSON.stringify(out))
 console.log(`${holes.length} holes, par ${holes.reduce((s, h) => s + h.par, 0)}`)
 for (const h of holes) console.log(`  ${h.number}: par ${h.par}, ${Math.round(Math.hypot(h.pin.x, h.pin.y))} yd, ${h.areas.length} areas`)
