@@ -154,13 +154,14 @@ describe('bundled courses', () => {
   it('Commonwealth terrain: every hole has a grid header that fits the bin on disk', async () => {
     // No node typings in this project: import fs through a variable so tsc stays quiet.
     const nodeFs = 'node:fs'
-    const fs = (await import(/* @vite-ignore */ nodeFs)) as { statSync(p: string): { size: number } }
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(p: string): Uint8Array }
     const { loadCourse: load } = await import('./course')
     const c = load('Commonwealth National Golf Club')
     expect(c.terrainFile).toBe('commonwealth.terrain.bin')
     expect(c.terrainSource).toMatch(/3DEP/)
     expect(c.attribution).toMatch(/USGS 3D Elevation Program/)
-    const size = fs.statSync('src/course/commonwealth.terrain.bin').size
+    const bytes = fs.readFileSync('src/course/commonwealth.terrain.bin')
+    const size = bytes.byteLength
     let prevEnd = 0
     for (const h of c.holes) {
       const t = h.terrainHeader
@@ -175,6 +176,24 @@ describe('bundled courses', () => {
       expect(t.origin.x).toBeCloseTo(h.bounds.min.x - 40, 6)
       expect(t.origin.y).toBeCloseTo(h.bounds.min.y - 40, 6)
     }
-    expect(size).toBe(prevEnd)
+    // The file ends at the 4-byte-aligned end of the last array, whatever its element count.
+    expect(size).toBe(Math.ceil(prevEnd / 4) * 4)
+  })
+
+  it('Commonwealth terrain decodes through attachTerrain: tee height ~0 and finite heights on every hole', async () => {
+    const nodeFs = 'node:fs'
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(p: string): Uint8Array }
+    const { loadCourse: load } = await import('./course')
+    const { attachTerrain, heightAt } = await import('../engine/terrain')
+    const raw = fs.readFileSync('src/course/commonwealth.terrain.bin')
+    const bin = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer
+    const c = attachTerrain(load('Commonwealth National Golf Club'), bin)
+    for (const h of c.holes) {
+      expect(h.terrain, `hole ${h.number}`).toBeDefined()
+      if (!h.terrain || !h.terrainHeader) continue
+      expect(h.terrain.heights.length, `hole ${h.number}`).toBe(h.terrain.cols * h.terrain.rows)
+      expect(Math.abs(heightAt(h, { x: 0, y: 0 })), `hole ${h.number} tee height`).toBeLessThan(0.02)
+      expect(h.terrain.heights.every(Number.isFinite), `hole ${h.number} finite`).toBe(true)
+    }
   })
 })
