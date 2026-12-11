@@ -3,6 +3,9 @@ import type { Course } from '../engine/types'
 import { attachTerrain } from '../engine/terrain'
 import { TERRAIN_URLS } from './course'
 
+/** A terrain fetch that has not finished by then counts as failed: play goes on flat. */
+export const TERRAIN_TIMEOUT_MS = 10_000
+
 const loads = new Map<string, Promise<ArrayBuffer | null>>()
 /** The bytes of courses already loaded, so a hook mounting later has them at once. */
 const loaded = new Map<string, Course | null>()
@@ -19,12 +22,23 @@ export function loadTerrainBin(course: Course): Promise<ArrayBuffer | null> {
   const hit = loads.get(course.name)
   if (hit) return hit
   const url = TERRAIN_URLS[course.name]
+  const ctl = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  // Raced as well as aborted, so a fetch that ignores the signal still ends.
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { ctl.abort(); reject(new Error(`timed out after ${TERRAIN_TIMEOUT_MS} ms`)) }, TERRAIN_TIMEOUT_MS)
+  })
+  timeout.catch(() => {})
   const p = (async () => {
     try {
       if (!url) throw new Error(`no terrain file registered for ${course.name}`)
-      const res = await fetch(url)
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const bin = await res.arrayBuffer()
+      const bin = await Promise.race([
+        fetch(url, { signal: ctl.signal }).then(res => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`)
+          return res.arrayBuffer()
+        }),
+        timeout,
+      ])
       // Decode once now: a file that does not fit the course counts as a failed load, not a crash later.
       loaded.set(course.name, attachTerrain(course, bin))
       return bin
@@ -32,6 +46,8 @@ export function loadTerrainBin(course: Course): Promise<ArrayBuffer | null> {
       loaded.set(course.name, null)
       console.warn(`Terrain for ${course.name} unavailable; playing flat.`, e)
       return null
+    } finally {
+      clearTimeout(timer)
     }
   })()
   loads.set(course.name, p)

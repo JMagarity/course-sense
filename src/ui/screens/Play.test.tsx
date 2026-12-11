@@ -16,7 +16,7 @@ import { buildBag, type PlayerProfile } from '../../engine/player'
 import type { ShotGrade } from '../../engine/evaluate'
 import { valueAt, type ValueGrid } from '../../engine/valueGrid'
 import { fmtSG } from '../format'
-import { resetTerrainLoader } from '../../course/terrainLoader'
+import { resetTerrainLoader, TERRAIN_TIMEOUT_MS } from '../../course/terrainLoader'
 
 const course = loadCourse()
 /** Taps the first club on offer: nothing is picked for the player. */
@@ -1080,6 +1080,24 @@ describe('Play terrain loading', () => {
     expect((client.init.mock.calls[0] as unknown[])[4]).toBeUndefined()
     expect(screen.getByText('Terrain unavailable – playing flat')).toBeTruthy()
     vi.unstubAllGlobals()
+  })
+
+  it('a stalled terrain fetch times out and the round starts flat', async () => {
+    const real = loadCourse('Commonwealth National Golf Club')
+    resetTerrainLoader()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})))
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      saveActiveRound(newRound(real, profile, 4242))
+      const client = fakeClient()
+      render(<Play client={client} onExit={() => {}} animate={false} />)
+      expect(client.init).not.toHaveBeenCalled()
+      await act(async () => { await vi.advanceTimersByTimeAsync(TERRAIN_TIMEOUT_MS + 10) })
+      await waitFor(() => expect(client.loadHole).toHaveBeenCalledWith(0))
+      expect(client.init).toHaveBeenCalledTimes(1)
+      expect(screen.getByText('Terrain unavailable – playing flat')).toBeTruthy()
+    } finally { vi.useRealTimers(); vi.unstubAllGlobals() }
   })
 
   it('hands the loaded terrain to the engine and shows no note', async () => {

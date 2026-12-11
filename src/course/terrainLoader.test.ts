@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { loadTerrainBin, resetTerrainLoader } from './terrainLoader'
+import { loadTerrainBin, resetTerrainLoader, TERRAIN_TIMEOUT_MS } from './terrainLoader'
 import { loadCourse } from './course'
 import type { Course } from '../engine/types'
 
@@ -43,6 +43,23 @@ describe('loadTerrainBin', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) }) as unknown as Response))
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     expect(await loadTerrainBin(commonwealth)).toBeNull()
+  })
+
+  it('a fetch that never settles resolves null after the timeout, logged once', async () => {
+    vi.useFakeTimers()
+    try {
+      const fetchMock = vi.fn(() => new Promise<Response>(() => {}))
+      vi.stubGlobal('fetch', fetchMock)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const p = loadTerrainBin(commonwealth)
+      await vi.advanceTimersByTimeAsync(TERRAIN_TIMEOUT_MS - 1)
+      expect(warn).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(2)
+      expect(await p).toBeNull()
+      expect(await loadTerrainBin(commonwealth)).toBeNull()
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledTimes(1)
+    } finally { vi.useRealTimers() }
   })
 
   it('does not fetch for a course without a terrain file', async () => {
