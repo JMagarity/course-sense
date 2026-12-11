@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
 import { HoleMap } from './HoleMap'
 import type { Hole, Surface } from '../../engine/types'
+import { withPlane } from '../../engine/__fixtures__/terrainHoles'
 
 afterEach(cleanup)
 
@@ -41,5 +42,21 @@ describe('HoleMap terrain', () => {
     expect(ball.getAttribute('cx')).toBe('10')
     expect(ball.getAttribute('cy')).toBe('-20')
     expect(ball.parentElement!.querySelector('ellipse.ball-shadow')).not.toBeNull()
+  })
+})
+
+describe('HoleMap contours', () => {
+  const ball = { pos: { x: 10, y: 20 }, surface: 'fairway' as Surface }
+
+  it('draws minor and major contour paths on a hole with terrain, before the ball', () => {
+    const { container } = render(<HoleMap hole={withPlane(hole, 0.1, 0.05)} ball={ball} aim={null} />)
+    const paths = container.querySelectorAll('path.contour')
+    expect(paths.length).toBe(2)
+    expect(paths[0].compareDocumentPosition(container.querySelector('circle.ball')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('draws no contour on a hole without terrain', () => {
+    const { container } = renderMap()
+    expect(container.querySelector('.contour')).toBeNull()
   })
 })

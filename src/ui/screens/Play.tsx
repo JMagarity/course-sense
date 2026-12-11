@@ -9,7 +9,7 @@ import { acknowledgeHole, applyShot, MAX_HOLE_STROKES, roundWind, type RoundStat
 import type { Wind } from '../../engine/wind'
 import { allowedSwings, carryForLie, type SimContext } from '../../engine/shot'
 import { sgBand, sgBandToPin, sgDisplay, sgReach, strokesGained, strokesGainedMap } from '../../engine/strokesGained'
-import { heightAt } from '../../engine/terrain'
+import { descentDeg, hasTerrain, heightAt, playsLike as elevationPlaysLike } from '../../engine/terrain'
 import { valueAt, type ValueGrid } from '../../engine/valueGrid'
 import type { Hole, ShotInput, Surface, Vec2 } from '../../engine/types'
 import type { ShotViewerProps, UnsupportedReason } from '../../scene3d/ShotViewer'
@@ -301,6 +301,14 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
     ? carryForLie(selClub, sel.swing, ball.surface, aim ? dist(ball.pos, aim) : 0, ball.lie)
     : undefined
 
+  // Elevation-adjusted distance to the aim marker, with the chosen club's descent angle (50 degrees until one is picked).
+  const playsLike = aim && hasTerrain(hole)
+    ? {
+      yards: elevationPlaysLike(hole, ball.pos, aim, sel ? descentDeg(sel.club, sel.swing) : 50),
+      riseFt: Math.round((heightAt(hole, aim) - heightAt(hole, ball.pos)) * 3),
+    }
+    : undefined
+
   function onAim3dUnsupported() {
     aim3dUnavailable = true
     setAim3dOff(true)
@@ -375,7 +383,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
         setAim(null)
         setChoice(null)
         // The 2D flight only plays when the ball is still on this hole's map.
-        if (map2d && animate && !next.holeEnd) setFlight(out.result.path)
+        if (map2d && animate && !next.holeEnd) setFlight(out.result.rollPath ? [...out.result.path, ...out.result.rollPath] : out.result.path)
       }
       if (key && cameraKey.current === key) {
         const n = out.result.putts
@@ -437,7 +445,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
       <div className="play-panel stack">
         <ShotInfo par={hole.par} hole={hole.number} lie={ball.surface} toPin={toPin} stroke={round.holeStrokes + 1}
           liePower={liePowerText(ball.surface, sel?.club ?? 'D', ball.lie)}
-          toMark={aim ? dist(ball.pos, aim) : undefined} />
+          toMark={aim ? dist(ball.pos, aim) : undefined} playsLike={playsLike} />
         <hr />
         {cameraNote && <p className="muted camera-note" role="status">{cameraNote}</p>}
         {terrainFailed && <p className="muted terrain-note" role="status">Terrain unavailable – playing flat</p>}

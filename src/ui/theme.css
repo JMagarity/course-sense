@@ -29,6 +29,7 @@
   --t-trees-lite: #648a56;
   --t-rough-dot: #4b6636;
   --t-fairway-stripe: #bad491;
+  --contour: #4a3b22;
 
   /* strokes-gained map: a calm green for gains, a muted brick for losses, slate hatch for water and OB */
   --sg-gain: #1c6e48;

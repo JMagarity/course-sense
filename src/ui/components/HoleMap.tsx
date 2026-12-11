@@ -1,7 +1,9 @@
+import { useMemo } from 'react'
 import type { BallState, Hole, Surface, Vec2 } from '../../engine/types'
 import { dist, firstCrossing } from '../../engine/geometry'
 import type { SgMap } from '../../engine/strokesGained'
 import { SgFinish, SgLayer } from './SgLayer'
+import { contourPaths } from './contours'
 
 /** SVG space is yards with y flipped, so downrange (+y) points up the screen. */
 export type ViewBox = { minX: number; minY: number; w: number; h: number }
@@ -78,6 +80,8 @@ type Props = {
 }
 
 export function HoleMap({ hole, ball, aim, onAim, flight, carry, snapshot, sg }: Props) {
+  // Worked out once per hole's terrain, not per aim move or frame.
+  const contours = useMemo(() => (hole.terrain ? contourPaths(hole.terrain) : null), [hole.terrain])
   // The frame ignores the aim so the map does not jump under a dragging finger.
   const vb = frame(ball.pos, hole.pin, null, [...(snapshot ? [snapshot.chosen, snapshot.best] : []), ...(sg?.from ? [sg.from] : []), ...(sg?.finish ? [sg.finish.pos] : [])])
   const sv = (p: Vec2) => `${p.x},${-p.y}`
@@ -129,6 +133,12 @@ export function HoleMap({ hole, ball, aim, onAim, flight, carry, snapshot, sg }:
       {hole.areas.map((a, i) => (
         <polygon key={i} points={a.points.map(sv).join(' ')} fill={PATTERN[a.surface] ?? FILL[a.surface]} />
       ))}
+      {contours && (
+        <>
+          <path className="contour" d={contours.minor} fill="none" stroke="var(--contour)" strokeWidth={0.25 * unit} strokeOpacity={0.35} />
+          <path className="contour" d={contours.major} fill="none" stroke="var(--contour)" strokeWidth={0.45 * unit} strokeOpacity={0.5} />
+        </>
+      )}
       {sg && <SgLayer map={sg.map} unit={unit} />}
       {carry !== undefined && carry > 0 && (
         <circle className="carry-ring" cx={ball.pos.x} cy={-ball.pos.y} r={carry}
