@@ -1,4 +1,4 @@
-import type { Course, Hole, HoleTerrain, Vec2 } from './types'
+import type { ClubId, Course, Hole, HoleTerrain, Swing, Vec2 } from './types'
 
 const YD_PER_CM = 1 / 91.44
 const YD_PER_QUARTER_M = 0.25 / 0.9144
@@ -85,4 +85,29 @@ export function attachTerrain(course: Course, bin: ArrayBuffer): Course {
       return { ...hole, terrain }
     }),
   }
+}
+
+const DEG = Math.PI / 180
+
+const DESCENT_DEG: Record<ClubId, number> = {
+  D: 38, '3W': 38, '5W': 38, '4i': 45, '5i': 45,
+  '6i': 50, '7i': 50, '8i': 50, '9i': 50,
+  PW: 52, GW: 52, SW: 52, LW: 52, P: 50,
+}
+
+/** Angle in degrees at which the ball comes down: by swing for punch and the short game, else by club. */
+export function descentDeg(club: ClubId, swing: Swing): number {
+  switch (swing) {
+    case 'punch': return 25
+    case 'chip': return 35
+    case 'pitch': return 45
+    case 'lob': return 55
+    default: return DESCENT_DEG[club]
+  }
+}
+
+/** Distance a shot has to carry to cover a flat `dist` to `to`: dist + rise / tan(descent). */
+export function playsLike(hole: Hole, from: Vec2, to: Vec2, descent = 50): number {
+  const d = Math.hypot(to.x - from.x, to.y - from.y)
+  return d + (heightAt(hole, to) - heightAt(hole, from)) / Math.tan(descent * DEG)
 }

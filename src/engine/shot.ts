@@ -5,6 +5,7 @@ import { bearing, dist, firstCrossing, lineBlocked, pointInPolygon, project, sur
 import { samplePutts } from './putting'
 import { windEffect, type Wind } from './wind'
 import { wedgeShort } from './data/wedges'
+import { descentDeg, hasTerrain, heightAt, playsLike } from './terrain'
 
 /** `wind` undefined means calm. */
 export type SimContext = { hole: Hole; bag: BagModel; pressure: number; wind?: Wind }
@@ -193,7 +194,8 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
 
   if (isShortGame) {
     const [lo, hi] = SHORT_RANGE[shot.swing]!
-    carryTarget = clamp(dist(from.pos, shot.aim), lo, hi)
+    const flatDist = hasTerrain(hole) ? playsLike(hole, from.pos, shot.aim, descentDeg(shot.club, shot.swing)) : dist(from.pos, shot.aim)
+    carryTarget = clamp(flatDist, lo, hi)
     // Dispersion is a % of shot length, in yards, for both distance and line.
     const sdYds = (bag.shortGameSdPct / 100) * carryTarget * pressure
     distSdYds = sdYds * lie.distSd
@@ -245,6 +247,7 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
   }
   if (isPunch) carry = clamp(carry, PUNCH_CARRY_RANGE[0], PUNCH_CARRY_RANGE[1])
   carry = Math.max(0, carry)
+  if (hasTerrain(hole)) carry = landOnTerrain(hole, from.pos, angle, carry, descentDeg(shot.club, shot.swing))
 
   let carryPoint = project(from.pos, angle, carry)
   const landing = surfaceAt(hole, carryPoint)
@@ -301,6 +304,23 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
     events.push('holed_out_putts')
   }
   return result
+}
+
+/**
+ * The carry that makes a shot of flat carry `carry` land the same distance of travel on sloping ground:
+ * a ball coming down at `descent` degrees lands (rise / tan) yards short uphill and long downhill. Three
+ * fixed-point passes (the landing spot depends on the carry), clamped to 60-140% of the flat carry.
+ * Without a slope this returns `carry` exactly.
+ */
+function landOnTerrain(hole: Hole, from: Vec2, angle: number, carry: number, descent: number): number {
+  const t = Math.tan(descent * DEG)
+  const h0 = heightAt(hole, from)
+  let c = carry
+  for (let i = 0; i < 3; i++) {
+    const dh = heightAt(hole, project(from, angle, c)) - h0
+    c = clamp(carry - dh / t, 0.6 * carry, 1.4 * carry)
+  }
+  return c
 }
 
 /**
