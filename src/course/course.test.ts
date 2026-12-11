@@ -150,4 +150,31 @@ describe('bundled courses', () => {
     // Only each hole's own green is a green (others in view are short grass), so nothing putts out on the wrong green.
     for (const h of c.holes) expect(h.areas.filter(x => x.surface === 'green')).toHaveLength(1)
   })
+
+  it('Commonwealth terrain: every hole has a grid header that fits the bin on disk', async () => {
+    // No node typings in this project: import fs through a variable so tsc stays quiet.
+    const nodeFs = 'node:fs'
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { statSync(p: string): { size: number } }
+    const { loadCourse: load } = await import('./course')
+    const c = load('Commonwealth National Golf Club')
+    expect(c.terrainFile).toBe('commonwealth.terrain.bin')
+    expect(c.terrainSource).toMatch(/3DEP/)
+    expect(c.attribution).toMatch(/USGS 3D Elevation Program/)
+    const size = fs.statSync('src/course/commonwealth.terrain.bin').size
+    let prevEnd = 0
+    for (const h of c.holes) {
+      const t = h.terrainHeader
+      expect(t, `hole ${h.number}`).toBeDefined()
+      if (!t) continue
+      expect(t.cols * t.rows, `hole ${h.number}`).toBe(t.heights.length)
+      expect(t.heights.offset % 4, `hole ${h.number} alignment`).toBe(0)
+      expect(t.heights.offset, `hole ${h.number} order`).toBeGreaterThanOrEqual(prevEnd)
+      prevEnd = t.heights.offset + t.heights.length * 2
+      expect(prevEnd, `hole ${h.number} fits`).toBeLessThanOrEqual(size)
+      expect(t.cell).toBe(2)
+      expect(t.origin.x).toBeCloseTo(h.bounds.min.x - 40, 6)
+      expect(t.origin.y).toBeCloseTo(h.bounds.min.y - 40, 6)
+    }
+    expect(size).toBe(prevEnd)
+  })
 })
