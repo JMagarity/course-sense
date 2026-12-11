@@ -38,16 +38,18 @@ export class EngineClient {
     for (const p of all) p.reject(err)
   }
 
-  private request(build: (reqId: number) => WorkerIn): Promise<WorkerOut> {
+  private request(build: (reqId: number) => WorkerIn, transfer: Transferable[] = []): Promise<WorkerOut> {
     const reqId = this.nextId++
     return new Promise((resolve, reject) => {
       this.pending.set(reqId, { resolve, reject })
-      this.worker.postMessage(build(reqId))
+      this.worker.postMessage(build(reqId), transfer)
     })
   }
 
-  async init(course: Course, profile: PlayerProfile, seed: number, wind = false): Promise<void> {
-    await this.request(reqId => ({ type: 'init', reqId, course, profile, seed, wind }))
+  async init(course: Course, profile: PlayerProfile, seed: number, wind = false, terrain?: ArrayBuffer): Promise<void> {
+    // A copy goes to the worker (transferred), so the caller keeps its own bytes for the map and 3D.
+    const bin = terrain?.slice(0)
+    await this.request(reqId => ({ type: 'init', reqId, course, profile, seed, wind, terrain: bin }), bin ? [bin] : [])
   }
 
   /** Loads hole `i`; resolves with a copy of its expected-strokes grid, for the strokes-gained map. */

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentTyp
 import { cosmeticSeed, flightPlan, type FlightPlan } from '../../anim/flightPlan'
 import { puttPlan, type PuttPlan } from '../../anim/puttPlan'
 import { loadCourse } from '../../course/course'
+import { loadTerrainBin, useCourseTerrainState } from '../../course/terrainLoader'
 import { bearing, dist, distToSurface } from '../../engine/geometry'
 import { buildBag } from '../../engine/player'
 import { acknowledgeHole, applyShot, MAX_HOLE_STROKES, roundWind, type RoundState, type ShotRecord } from '../../engine/round'
@@ -124,7 +125,9 @@ function defaultFeedback({ record, round, hold }: FeedbackSlotProps): ReactNode 
 export function Play({ client, onExit, animate = true, renderFeedback = defaultFeedback, viewer: Viewer = LazyShotViewer, aimViewer: AimViewer = LazyAimView }: Props) {
   const [round, setRound] = useState<RoundState | null>(() => loadActiveRound())
   /** The course this round is played on (rounds saved before there was a choice: the default). */
-  const course = loadCourse(round?.courseName)
+  const flatCourse = loadCourse(round?.courseName)
+  // With its terrain once that has loaded (hole.terrain), for the map and 3D; the engine worker attaches its own copy.
+  const { course, failed: terrainFailed } = useCourseTerrainState(flatCourse)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -168,7 +171,13 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
     let cancelled = false
     setLoading(true)
     setError(null)
-    const init = (initRef.current ??= client.init(course, profile, seed, round?.wind ?? false))
+    const wind = round?.wind ?? false
+    // A course with a terrain file waits for it (or its failure: then flat) before the engine starts; others start at once.
+    const init = (initRef.current ??= flatCourse.terrainFile
+      ? loadTerrainBin(flatCourse).then(bin => bin
+        ? client.init(flatCourse, profile, seed, wind, bin)
+        : client.init(flatCourse, profile, seed, wind))
+      : client.init(flatCourse, profile, seed, wind))
     init
       .then(() => client.loadHole(holeIndex))
       .then(g => { if (!cancelled && g) setHoleGrid({ holeIndex, grid: g }) })
@@ -430,6 +439,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
           toMark={aim ? dist(ball.pos, aim) : undefined} />
         <hr />
         {cameraNote && <p className="muted camera-note" role="status">{cameraNote}</p>}
+        {terrainFailed && <p className="muted terrain-note" role="status">Terrain unavailable – playing flat</p>}
         {loading && !error && <p className="muted" role="status">Walking to the tee…</p>}
         {error && (
           <div className="warnings" role="alert">

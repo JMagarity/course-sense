@@ -7,7 +7,9 @@ import type { ValueGrid } from '../engine/valueGrid'
 
 /** Requests carry a reqId; the worker echoes it on the reply so the client can match promises. */
 export type WorkerIn =
-  | { type: 'init'; reqId: number; course: Course; profile: PlayerProfile; seed: number; wind: boolean }
+  | { type: 'init'; reqId: number; course: Course; profile: PlayerProfile; seed: number; wind: boolean
+      /** The course's terrain file; the worker attaches it to the course. Absent: play flat. */
+      terrain?: ArrayBuffer }
   | { type: 'loadHole'; reqId: number; holeIndex: number }
   /** `stroke` = strokes already taken on the hole; seeds the shot's rng so a resumed round replays. */
   | { type: 'hit'; reqId: number; ball: BallState; shot: ShotInput; stroke?: number }

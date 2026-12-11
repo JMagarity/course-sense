@@ -154,3 +154,41 @@ describe('wind in the worker', () => {
     expect(windy.result.end).not.toEqual(calm.result.end)
   }, 60000)
 })
+
+describe('terrain in the worker', () => {
+  it('init with a terrain buffer attaches it: a hit on a terrain hole carries a rollPath, and without it none', async () => {
+    const nodeFs = 'node:fs'
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(p: string): Uint8Array }
+    const raw = fs.readFileSync('src/course/commonwealth.terrain.bin')
+    const bin = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer
+    const real = loadCourse('Commonwealth National Golf Club')
+    const tee = real.holes[0].tee
+    const ball = { pos: tee, surface: 'tee' as const }
+    const drive = { club: '7i' as const, swing: 'full' as const, aim: { x: tee.x, y: tee.y + 150 } }
+
+    const play = (terrain?: ArrayBuffer) => {
+      const outs: WorkerOut[] = []
+      const post = (m: WorkerOut) => { outs.push(m) }
+      handleMessage({ type: 'init', reqId: 1, course: real, profile, seed: 5, wind: false, terrain }, post)
+      handleMessage({ type: 'loadHole', reqId: 2, holeIndex: 0 }, post)
+      handleMessage({ type: 'hit', reqId: 3, ball, shot: drive, stroke: 0 }, post)
+      const hit = outs.find(o => o.type === 'hitResult')
+      if (!hit || hit.type !== 'hitResult') throw new Error(`no hit result: ${JSON.stringify(outs.map(o => o.type))}`)
+      return hit.result
+    }
+    expect(play(bin).rollPath).toBeDefined()
+    expect(play().rollPath).toBeUndefined()
+  })
+
+  it('the client sends a copy of the terrain buffer, so the caller keeps its bytes', async () => {
+    const w = fakeWorker()
+    const spy = vi.spyOn(w, 'postMessage')
+    const client = new EngineClient(w as unknown as Worker)
+    const bin = new Uint8Array([1, 2, 3]).buffer
+    await client.init(course, profile, 7, false, bin)
+    const sent = spy.mock.calls[0][0] as unknown as { terrain: ArrayBuffer }
+    expect(sent.terrain).not.toBe(bin)
+    expect(new Uint8Array(sent.terrain)).toEqual(new Uint8Array([1, 2, 3]))
+    expect((spy.mock.calls[0] as unknown[])[1]).toEqual([sent.terrain])
+  })
+})

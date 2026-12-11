@@ -7,6 +7,7 @@ import { categorize } from '../engine/round'
 import { lineBlocked } from '../engine/options'
 import { makeRng, shotSeed } from '../engine/rng'
 import { GRID_SEED } from '../engine/calibration'
+import { attachTerrain } from '../engine/terrain'
 import { CALM, holeWind, type Wind } from '../engine/wind'
 import type { WorkerIn, WorkerOut } from './messages'
 
@@ -42,7 +43,7 @@ export function handleMessage(msg: WorkerIn, post: (m: WorkerOut) => void): void
     switch (msg.type) {
       case 'init': {
         state = {
-          course: msg.course, profile: msg.profile, bag: buildBag(msg.profile),
+          course: msg.terrain ? attachTerrain(msg.course, msg.terrain) : msg.course, profile: msg.profile, bag: buildBag(msg.profile),
           seed: msg.seed, wind: msg.wind, holeIndex: -1, grids: new Map(), prebuildFor: null,
         }
         post({ type: 'ready', reqId: msg.reqId })

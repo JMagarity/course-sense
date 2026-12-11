@@ -16,6 +16,7 @@ import { buildBag, type PlayerProfile } from '../../engine/player'
 import type { ShotGrade } from '../../engine/evaluate'
 import { valueAt, type ValueGrid } from '../../engine/valueGrid'
 import { fmtSG } from '../format'
+import { resetTerrainLoader } from '../../course/terrainLoader'
 
 const course = loadCourse()
 /** Taps the first club on offer: nothing is picked for the player. */
@@ -1061,5 +1062,53 @@ describe('Play: wind arrow in the 3D aiming view', () => {
     const angle = Number(/rotate\(([-\d.e]+)\)/.exec(g.getAttribute('transform')!)![1])
     const up = (Math.atan2(hole.pin.x - ball.x, hole.pin.y - ball.y) * 180) / Math.PI
     expect(angle).toBeCloseTo((Math.atan2(wind.x, wind.y) * 180) / Math.PI - up, 6)
+  })
+})
+
+describe('Play terrain loading', () => {
+  it('Review Focus 3: with the terrain fetch failing the round still starts, flat, with a muted note', async () => {
+    const real = loadCourse('Commonwealth National Golf Club')
+    resetTerrainLoader()
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline') }))
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    saveActiveRound(newRound(real, profile, 4242))
+    const client = fakeClient()
+    render(<Play client={client} onExit={() => {}} animate={false} />)
+    await waitFor(() => expect(client.loadHole).toHaveBeenCalledWith(0))
+    await waitFor(() => expect(screen.queryByText(/Walking to the tee/)).toBeNull())
+    expect(client.init).toHaveBeenCalledTimes(1)
+    expect((client.init.mock.calls[0] as unknown[])[4]).toBeUndefined()
+    expect(screen.getByText('Terrain unavailable – playing flat')).toBeTruthy()
+    vi.unstubAllGlobals()
+  })
+
+  it('hands the loaded terrain to the engine and shows no note', async () => {
+    const real = loadCourse('Commonwealth National Golf Club')
+    resetTerrainLoader()
+    const nodeFs = 'node:fs'
+    const fsm = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(p: string): Uint8Array }
+    const raw = fsm.readFileSync('src/course/commonwealth.terrain.bin')
+    const buf = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, arrayBuffer: async () => buf }) as unknown as Response))
+    saveActiveRound(newRound(real, profile, 4242))
+    const client = fakeClient()
+    render(<Play client={client} onExit={() => {}} animate={false} />)
+    await waitFor(() => expect(client.loadHole).toHaveBeenCalledWith(0))
+    expect((client.init.mock.calls[0] as unknown[])[4]).toBe(buf)
+    await waitFor(() => expect(screen.queryByText(/Walking to the tee/)).toBeNull())
+    expect(screen.queryByText(/Terrain unavailable/)).toBeNull()
+    vi.unstubAllGlobals()
+  })
+
+  it('Harrowgate: no fetch at all and no note', async () => {
+    resetTerrainLoader()
+    const f = vi.fn()
+    vi.stubGlobal('fetch', f)
+    const client = fakeClient()
+    render(<Play client={client} onExit={() => {}} animate={false} />)
+    await waitFor(() => expect(client.loadHole).toHaveBeenCalledWith(0))
+    expect(f).not.toHaveBeenCalled()
+    expect(screen.queryByText(/Terrain unavailable/)).toBeNull()
+    vi.unstubAllGlobals()
   })
 })

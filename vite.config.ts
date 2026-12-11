@@ -30,7 +30,7 @@ export default defineConfig({
       },
       workbox: {
         // Everything the app needs, including the engine worker chunk (assets/engine.worker-*.js) and the fonts.
-        globPatterns: ['**/*.{js,css,html,woff2,png,webmanifest}'],
+        globPatterns: ['**/*.{js,css,html,woff2,png,webmanifest,bin}'],
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,
       },

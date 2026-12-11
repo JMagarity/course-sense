@@ -2,6 +2,7 @@ import type { Course, Hole, Vec2 } from '../engine/types'
 import { dist, surfaceAt } from '../engine/geometry'
 import harrowgateJson from './harrowgate.json'
 import commonwealthJson from './commonwealth.json'
+import commonwealthTerrainUrl from './commonwealth.terrain.bin?url'
 
 export const FEATURE_TAGS = [
   'forced_carry_water', 'dogleg', 'reachable_par5_water', 'ob_tee_shot', 'short_par4', 'trees',
@@ -79,6 +80,9 @@ export function validateCourse(c: Course): string[] {
   if (par < 70 || par > 72) errs.push(`course par ${par} is outside 70-72`)
   return errs
 }
+
+/** Where each real course's terrain file is served from (an asset URL, precached by the service worker), by course name. */
+export const TERRAIN_URLS: Readonly<Record<string, string>> = { [commonwealthJson.name]: commonwealthTerrainUrl }
 
 const BUNDLED = [harrowgateJson, commonwealthJson] as unknown as Course[]
 /** Names of the bundled courses; the first is the default. */
