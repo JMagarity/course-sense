@@ -13,6 +13,8 @@ import {
   openFairwayHole, deepRoughTreesHole, parFiveOverWaterHole, PAR_FIVE_WATER_BALL,
 } from '../course/fixtures'
 import { loadCourse } from '../course/course'
+import { withPlane } from './__fixtures__/terrainHoles'
+import { playsLike as elevationPlaysLike } from './terrain'
 
 const ALL: ClubId[] = ['D', '3W', '5W', '4i', '5i', '6i', '7i', '8i', '9i', 'PW', 'GW', 'SW', 'LW', 'P']
 const ctxFor = (hole: Hole, handicap: number): SimContext =>
@@ -212,5 +214,30 @@ describe('valueAt: neighbours on another lie', () => {
   it('leaves neighbours on the ball\'s own lie, and grids without surfaces, as they were', () => {
     expect(valueAt({ ...base, surfaces: ['rough', 'rough', 'rough', 'rough'] }, ctx, { pos: at, surface: 'rough' })).toBeCloseTo(4, 5)
     expect(valueAt(base, ctx, { pos: at, surface: 'rough' })).toBeCloseTo(4, 5)
+  })
+})
+
+describe('planCell short-game gate uses flat distance (as allowedSwings does)', () => {
+  const plan = (hole: Hole, flat: number) => {
+    const ball = ballAt(hole, { x: hole.pin.x, y: hole.pin.y - flat })
+    return planCell(ctxFor(hole, 18), ball, true, greenCenter(hole)).options
+  }
+  const isShort = (o: ShotInput) => o.swing === 'chip' || o.swing === 'pitch' || o.swing === 'lob'
+
+  it('flat 45 yd but plays-like 55: still plans chips/pitches and full swings', () => {
+    const hole = withPlane(openFairwayHole, 0, 0.27)
+    expect(elevationPlaysLike(hole, { x: 0, y: 355 }, hole.pin)).toBeGreaterThan(50)
+    const options = plan(hole, 45)
+    expect(options.length).toBeGreaterThan(0)
+    expect(options.some(isShort)).toBe(true)
+  })
+
+  it('flat 55 yd but plays-like under 50: no short-game shots, full swings present, plan not empty', () => {
+    const hole = withPlane(openFairwayHole, 0, -0.2)
+    expect(elevationPlaysLike(hole, { x: 0, y: 345 }, hole.pin)).toBeLessThan(50)
+    const options = plan(hole, 55)
+    expect(options.length).toBeGreaterThan(0)
+    expect(options.some(isShort)).toBe(false)
+    expect(options.some(o => o.swing === 'full' || o.swing === '3/4' || o.swing === '1/2')).toBe(true)
   })
 })

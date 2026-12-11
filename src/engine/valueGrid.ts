@@ -156,6 +156,7 @@ type CellPlan = { options: ShotInput[]; inPlay: boolean }
  */
 export function planCell(ctx: SimContext, ball: BallState, inPlay: boolean, center: Vec2): CellPlan {
   const { hole, bag } = ctx
+  const flat = dist(ball.pos, hole.pin) // short-game gating matches allowedSwings: flat distance
   const d = elevationPlaysLike(hole, ball.pos, hole.pin) // plays-like: club matching and the range rule
   const clubs = bag.clubs.filter(c => c.id !== 'P')
   const swingCache = new Map<ClubId, Swing[]>()
@@ -174,11 +175,11 @@ export function planCell(ctx: SimContext, ball: BallState, inPlay: boolean, cent
   }
 
   const wedges = clubs.filter(c => WEDGES.includes(c.id))
-  const shortGame = d < SHORT_GAME_RADIUS && wedges.length > 0
+  const shortGame = flat < SHORT_GAME_RADIUS && wedges.length > 0
   if (shortGame) {
     for (const swing of ['chip', 'pitch', 'lob'] as Swing[]) {
       const w = [...wedges].reverse().find(c => swingsOf(c.id).includes(swing))
-      if (w) addShot({ club: w, swing, total: d })
+      if (w) addShot({ club: w, swing, total: flat })
     }
   }
 
