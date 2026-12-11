@@ -74,3 +74,84 @@ describe('distToSurface', () => {
     expect(distToSurface(h, { x: 0, y: 0 }, 'water')).toBe(Infinity)
   })
 })
+
+describe('pointInPolygon on large polygons (raster and edge-bucket shortcuts)', () => {
+  // Plain ray casting, the reference the shortcuts must match exactly.
+  const reference = (p: { x: number; y: number }, poly: { x: number; y: number }[]) => {
+    let inside = false
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j]
+      if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside
+    }
+    return inside
+  }
+  // A ragged star with a clearing joined by a zero-width cut, like a traced tree stand; 1-decimal vertices.
+  const star: { x: number; y: number }[] = []
+  for (let k = 0; k < 300; k++) {
+    const t = (k / 300) * 2 * Math.PI, r = 60 + 25 * Math.sin(7 * t) + 9 * Math.sin(31 * t)
+    star.push({ x: Math.round(r * Math.cos(t) * 10) / 10, y: Math.round(r * Math.sin(t) * 10) / 10 })
+  }
+  const hole = [{ x: 10, y: 0 }, { x: 10, y: -10 }, { x: 0, y: -10 }, { x: 0, y: 0 }, { x: 10, y: 0 }]
+  const poly = [...star.slice(0, 1), ...hole.map(p => ({ x: p.x + 20, y: p.y + 5 })), ...star]
+  it('matches plain ray casting everywhere, vertices and edge midpoints included', () => {
+    const pts = [...poly, ...poly.map((p, i) => ({ x: (p.x + poly[(i + 1) % poly.length].x) / 2, y: (p.y + poly[(i + 1) % poly.length].y) / 2 }))]
+    for (let y = -100; y <= 100; y += 0.7) for (let x = -100; x <= 100; x += 0.9) pts.push({ x, y })
+    let mismatches = 0
+    for (const p of pts) if (pointInPolygon(p, poly) !== reference(p, poly)) mismatches++
+    expect(mismatches).toBe(0)
+    expect(pointInPolygon({ x: 25, y: 0 }, poly)).toBe(false) // in the clearing
+    expect(pointInPolygon({ x: 40, y: 0 }, poly)).toBe(true)
+  })
+})
+
+describe('cell grids (built once a hole is asked about often) give the plain answers', () => {
+  // Ragged stands with a clearing, lone trees, and a bunker, like a lidar hole.
+  const stand = (cx: number, cy: number, r0: number, seed: number) => {
+    const pts: { x: number; y: number }[] = []
+    for (let k = 0; k < 120; k++) {
+      const t = (k / 120) * 2 * Math.PI, r = r0 + 0.3 * r0 * Math.sin(5 * t + seed) + 0.1 * r0 * Math.sin(23 * t)
+      pts.push({ x: Math.round((cx + r * Math.cos(t)) * 10) / 10, y: Math.round((cy + r * Math.sin(t)) * 10) / 10 })
+    }
+    return pts
+  }
+  const clearing = [{ x: -40, y: 150 }, { x: -40, y: 140 }, { x: -50, y: 140 }, { x: -50, y: 150 }, { x: -40, y: 150 }]
+  const big = stand(-45, 150, 40, 1)
+  const areas: Area[] = [
+    area('fairway', sq(-20, 50, 20, 300)),
+    { surface: 'trees', points: [...big.slice(0, 1), ...clearing, ...big] },
+    { surface: 'trees', points: stand(50, 220, 25, 2) },
+    area('trees', sq(30, 90, 34, 94)),
+    area('bunker', sq(5, 260, 15, 270)),
+  ]
+  const hole = mkHole(areas)
+  const plain = () => mkHole([...areas]) // a fresh areas array: never asked about often, so no grid
+  let seed = 7
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const segs = Array.from({ length: 3000 }, () => {
+    const a = { x: -100 + rnd() * 200, y: rnd() * 400 }, ang = rnd() * 2 * Math.PI, len = rnd() * 250
+    return [a, { x: a.x + Math.sin(ang) * len, y: a.y + Math.cos(ang) * len }] as const
+  })
+  it('firstCrossing and lineBlocked agree exactly with the plain path', () => {
+    let diffs = 0, hits = 0
+    for (const [a, b] of segs) {
+      for (const s of ['trees', 'bunker'] as const) {
+        const g = firstCrossing(hole, a, b, s), p = firstCrossing(plain(), a, b, s)
+        if (g) hits++
+        if (JSON.stringify(g) !== JSON.stringify(p)) diffs++
+      }
+      if (lineBlocked(hole, a, b) !== lineBlocked(plain(), a, b)) diffs++
+    }
+    expect(hits).toBeGreaterThan(500)
+    expect(diffs).toBe(0)
+  })
+  it('surfaceAt agrees exactly with the plain path, on vertices and edges too', () => {
+    const pts = segs.flatMap(([a, b]) => [a, b])
+    for (const ar of areas) ar.points.forEach((p, i) => {
+      const q = ar.points[(i + 1) % ar.points.length]
+      pts.push(p, { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 })
+    })
+    let diffs = 0
+    for (const p of pts) if (surfaceAt(hole, p) !== surfaceAt(plain(), p)) diffs++
+    expect(diffs).toBe(0)
+  })
+})

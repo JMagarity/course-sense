@@ -172,6 +172,14 @@ describe('bundled courses', () => {
       expect(t.heights.offset, `hole ${h.number} order`).toBeGreaterThanOrEqual(prevEnd)
       prevEnd = t.heights.offset + t.heights.length * 2
       expect(prevEnd, `hole ${h.number} fits`).toBeLessThanOrEqual(size)
+      if (t.canopy) {
+        // Canopy (Uint8, one per node) follows the hole's heights.
+        expect(t.canopy.length, `hole ${h.number} canopy`).toBe(t.cols * t.rows)
+        expect(t.canopy.offset % 4, `hole ${h.number} canopy alignment`).toBe(0)
+        expect(t.canopy.offset, `hole ${h.number} canopy order`).toBeGreaterThanOrEqual(prevEnd)
+        prevEnd = t.canopy.offset + t.canopy.length
+        expect(prevEnd, `hole ${h.number} canopy fits`).toBeLessThanOrEqual(size)
+      }
       expect(t.cell).toBe(2)
       expect(t.origin.x).toBeCloseTo(h.bounds.min.x - 40, 6)
       expect(t.origin.y).toBeCloseTo(h.bounds.min.y - 40, 6)

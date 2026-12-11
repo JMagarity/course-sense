@@ -1,18 +1,24 @@
 // Adds real terrain to an imported course: downloads USGS 3DEP 1 m elevation and writes one height grid
 // per hole into <slug>.terrain.bin next to the course JSON, plus terrainHeader / terrainFile / terrainSource.
+// Unless --no-trees: also downloads the 3DEP lidar point clouds over the course, builds a 1 m canopy height
+// grid, writes it per hole into the bin (canopy), and replaces the OSM `trees` areas inside the course
+// boundary with tree stands traced from the canopy (holes the lidar does not cover keep their OSM trees).
 //
 //   node scripts/course-terrain.mjs src/course/commonwealth.json [--no-trees]
 //
-// The course JSON written by the importer is the input; this only ADDS the terrain fields (overwriting any
-// previous ones), so it can be re-run. Responses are cached in .cache/terrain/<slug>/. Needs network.
-// `--no-trees` is accepted for the day canopy import lands; for now no canopy is written either way.
+// The course JSON written by the importer is the input. Re-running gives byte-identical output (lidar trees
+// lie inside the course, so a re-run removes and redraws them). To get the OSM trees back, re-run the
+// importer. Responses are cached in .cache/terrain/<slug>/, lidar tiles in .cache/lidar/. Needs network
+// the first time (about 1 GB of lidar for Commonwealth).
 
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { makeProjection, holeFrame, utmZone, toUTM } from './lib/geo.mjs'
 import { readTiff } from './lib/tiff.mjs'
-import { bilinear } from './lib/raster.mjs'
+import { bilinear, closeMask, dilateMask, dropSmallBlobs, traceMask, simplify, fillPolygon } from './lib/raster.mjs'
+import { listLazTiles, downloadOnce, readLazPoints, readLasFileHeader, lasCrs } from './lib/laz.mjs'
+import { ORDER, round1, inside, area, signedArea, clipRect } from './lib/polygon.mjs'
 
 const SERVICE = 'https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer'
 const MARGIN_YD = 40
@@ -21,8 +27,18 @@ const YD_TO_M = 0.9144
 const NODATA_BELOW = -9000 // 3DEP marks NoData with very large negative values
 const ATTRIBUTION = 'Data © OpenStreetMap contributors, ODbL 1.0 · Elevation and lidar: USGS 3D Elevation Program'
 const TERRAIN_SOURCE = 'USGS 3D Elevation Program (3DEP) 1 m DEM'
+// Trees (spec §9): canopy at least 4 m; close gaps of 2 m; drop stands under 25 m²; simplify to 1 yd.
+const TREE_MIN_M = 4, CLOSE_M = 2, MIN_STAND_M2 = 25, SIMPLIFY_M = YD_TO_M
+const VEGETATION = new Set([3, 4, 5]), NOT_CANOPY = new Set([2, 7, 9, 18]) // ground, noise, water, high noise
+// Without vegetation classes, roofs would read as canopy: keep only cells where at least this share of the first
+// returns in the 3 x 3 cells around them came with more returns (branches split the pulse; a roof does not).
+// Commonwealth: 97% of OSM building cells are under 0.2, 95% of the other tall cells over it.
+const MULTI_RETURN_MIN = 0.2
+const CANOPY_UNIT_M = 0.25
+const LIDAR_DIR = path.join('.cache', 'lidar')
 
 const args = process.argv.slice(2).filter(a => !a.startsWith('--'))
+const withTrees = !process.argv.includes('--no-trees')
 const coursePath = args[0]
 if (!coursePath) { console.error('usage: node scripts/course-terrain.mjs <course.json> [--no-trees]'); process.exit(1) }
 const slug = path.basename(coursePath, '.json')
@@ -79,9 +95,13 @@ async function main() {
 
   // Course bbox in UTM: every hole's bounds plus the margin, padded a few metres for interpolation.
   let e0 = Infinity, e1 = -Infinity, n0 = Infinity, n1 = -Infinity
+  const llBox = { west: Infinity, south: Infinity, east: -Infinity, north: -Infinity }
   course.holes.forEach((h, i) => {
     const { min, max } = h.bounds
     for (const x of [min.x - MARGIN_YD, max.x + MARGIN_YD]) for (const y of [min.y - MARGIN_YD, max.y + MARGIN_YD]) {
+      const ll = proj.toLatLon(frames[i].toCourse({ x, y }))
+      llBox.west = Math.min(llBox.west, ll.lon); llBox.east = Math.max(llBox.east, ll.lon)
+      llBox.south = Math.min(llBox.south, ll.lat); llBox.north = Math.max(llBox.north, ll.lat)
       const u = toUtm(frames[i].toCourse({ x, y }))
       e0 = Math.min(e0, u.e); e1 = Math.max(e1, u.e); n0 = Math.min(n0, u.n); n1 = Math.max(n1, u.n)
     }
@@ -105,6 +125,11 @@ async function main() {
     console.log(`  fetched ${w} x ${h} m at (${bbox[0]}, ${bbox[1]})`)
   }
   fillNoData(dem, W, H)
+
+  const grid = { e0, n1, W, H }
+  const lidar = withTrees ? await lidarCanopy(dem, grid, llBox) : null
+  const treesBefore = lidar ? course.holes.map(treeArea) : null
+  if (lidar) replaceTrees(lidar, grid)
 
   // Sample every hole node; heights are Int16 cm relative to the DEM height at the hole's tee.
   const sample = u => bilinear(dem, W, H, u.e - e0 - 0.5, n1 - u.n - 0.5)
@@ -131,9 +156,17 @@ async function main() {
     align4()
     const offset = byteLen
     parts.push(Buffer.from(cm.buffer, cm.byteOffset, cm.byteLength)); byteLen += cm.byteLength
+    let canopy
+    if (lidar && lidar.covered[i]) {
+      const can = holeCanopy(lidar.chm, grid, frames[i], origin, cols, rows)
+      align4()
+      canopy = { offset: byteLen, length: can.length }
+      parts.push(Buffer.from(can.buffer, can.byteOffset, can.byteLength)); byteLen += can.byteLength
+    }
     hole.terrainHeader = {
       origin, cell: CELL_YD, cols, rows,
       heights: { offset, length: cols * rows },
+      ...(canopy ? { canopy } : {}),
       teeElevationM: Math.round(teeElev * 100) / 100,
     }
     stats.push({ hole, cm, cols, rows, origin })
@@ -146,14 +179,314 @@ async function main() {
   const bin = Buffer.concat(parts, byteLen)
   fs.writeFileSync(binPath, bin)
   course.terrainFile = path.basename(binPath)
-  course.terrainSource = TERRAIN_SOURCE
+  course.terrainSource = lidar ? `${TERRAIN_SOURCE}; trees from 3DEP lidar, ${lidar.project}` : TERRAIN_SOURCE
   course.attribution = ATTRIBUTION
   const raw = fs.readFileSync(coursePath, 'utf8')
   fs.writeFileSync(coursePath, JSON.stringify(course) + (raw.endsWith('\n') ? '\n' : ''))
 
   const zlib = await import('node:zlib')
   console.log(`Wrote ${binPath}: ${bin.length} bytes raw, ${zlib.gzipSync(bin).length} bytes gzipped`)
+  console.log(`Wrote ${coursePath}: ${fs.statSync(coursePath).size} bytes`)
+  if (lidar) {
+    console.log('Tree area per hole, yd² (effective trees surface, 2 yd samples): in the course / all of the bounds')
+    console.log('hole        before                after   source')
+    course.holes.forEach((h, i) => {
+      const b = treesBefore[i], a = treeArea(h)
+      console.log(`${String(h.number).padStart(4)} ${String(b.inCourse).padStart(7)} / ${String(b.all).padEnd(7)}  ${String(a.inCourse).padStart(7)} / ${String(a.all).padEnd(7)}  ${lidar.covered[i] ? 'lidar' : 'OSM (no lidar)'}`)
+    })
+  }
   reportHole7(stats)
+}
+
+// ---- Trees from lidar ----
+
+/** Pixel of the 1 m grid holding UTM point u (row 0 = north edge), or -1 outside. */
+const pixelOf = (g, e, n) => {
+  const x = Math.floor(e - g.e0), y = Math.floor(g.n1 - n)
+  return x >= 0 && y >= 0 && x < g.W && y < g.H ? y * g.W + x : -1
+}
+
+/**
+ * Downloads the newest lidar project over the course and builds a canopy height grid on the DEM's 1 m pixels:
+ * the highest vegetation return (classes 3-5) minus the DEM, or, if the project has no vegetation classes, the
+ * highest first return that is not ground, water or noise, where enough first returns split (MULTI_RETURN_MIN). Checks the tiles' CRS and their ground points
+ * against the DEM. The grid is cached in .cache/lidar/ (keyed by the tiles and the grid).
+ * @returns {{ chm: Float32Array, tiles: object[], project: string, covered: boolean[] }}
+ */
+async function lidarCanopy(dem, g, llBox) {
+  const listFile = path.join(LIDAR_DIR, `${slug}-tiles.json`)
+  let tiles
+  if (fs.existsSync(listFile)) tiles = JSON.parse(fs.readFileSync(listFile, 'utf8'))
+  else {
+    tiles = await listLazTiles(llBox)
+    fs.mkdirSync(LIDAR_DIR, { recursive: true })
+    fs.writeFileSync(listFile, JSON.stringify(tiles, null, 1))
+  }
+  if (!tiles.length) { console.log('Lidar: no point cloud covers the course; keeping the OSM trees'); return null }
+  const project = tiles[0].title.replace(/^USGS Lidar Point Cloud\s+/, '').split(/\s+/)[0]
+  console.log(`Lidar: ${tiles.length} tiles of ${project} (${tiles[0].date})`)
+
+  const key = crypto.createHash('sha1').update(JSON.stringify({ tiles: tiles.map(t => t.url), g, v: 2 })).digest('hex').slice(0, 12)
+  const chmFile = path.join(LIDAR_DIR, `${slug}-canopy-${key}.f32`), metaFile = chmFile.replace(/\.f32$/, '.json')
+  let chm, meta
+  if (fs.existsSync(chmFile) && fs.existsSync(metaFile)) {
+    const b = fs.readFileSync(chmFile)
+    chm = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength))
+    meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'))
+    console.log(`  canopy grid from cache (${path.basename(chmFile)})`)
+  } else {
+    const n = g.W * g.H
+    const vegTop = new Float32Array(n).fill(-Infinity), firstTop = new Float32Array(n).fill(-Infinity)
+    const firstN = new Uint16Array(n), splitN = new Uint16Array(n)
+    // Ground points against the DEM, at the matching pixel and shifted one pixel each way: the unshifted
+    // comparison must be the best one, or the coordinates are off.
+    const SHIFTS = [-1, 0, 1].flatMap(dy => [-1, 0, 1].map(dx => [dx, dy]))
+    const shiftSum = new Float64Array(9), shiftN = new Float64Array(9)
+    const diffs = []
+    let maxDiff = 0, vegPoints = 0, groundPoints = 0
+    meta = { tiles: [] }
+    for (const t of tiles) {
+      const file = await downloadOnce(t.url, LIDAR_DIR)
+      checkCrs(readLasFileHeader(file), t)
+      const t0 = Date.now()
+      let points = 0
+      const header = await readLazPoints(file, (x, y, z, cls, ret, num) => {
+        points++
+        const px = Math.floor(x - g.e0), py = Math.floor(g.n1 - y)
+        if (px < 1 || py < 1 || px >= g.W - 1 || py >= g.H - 1) return
+        const i = py * g.W + px
+        if (VEGETATION.has(cls)) { vegPoints++; if (z > vegTop[i]) vegTop[i] = z }
+        if (ret === 1 && !NOT_CANOPY.has(cls)) {
+          if (z > firstTop[i]) firstTop[i] = z
+          if (firstN[i] < 65535) { firstN[i]++; if (num > 1) splitN[i]++ }
+        }
+        if (cls === 2) {
+          groundPoints++
+          for (let s = 0; s < 9; s++) { shiftSum[s] += Math.abs(z - dem[i + SHIFTS[s][1] * g.W + SHIFTS[s][0]]); shiftN[s]++ }
+          const d = Math.abs(z - dem[i])
+          if (d > maxDiff) maxDiff = d
+          if ((groundPoints & 63) === 0) diffs.push(d)
+        }
+      })
+      const b = header.bounds
+      meta.tiles.push({ url: t.url, minE: b.minX, maxE: b.maxX, minN: b.minY, maxN: b.maxY })
+      console.log(`  ${path.basename(file)}: ${points} points in ${((Date.now() - t0) / 1000).toFixed(0)} s`)
+    }
+    diffs.sort((a, b) => a - b)
+    const mean = shiftSum.map((s, k) => s / shiftN[k])
+    meta.check = {
+      groundPoints, vegPoints,
+      medianDiff: diffs[Math.floor(diffs.length / 2)] ?? NaN, p95Diff: diffs[Math.floor(diffs.length * 0.95)] ?? NaN, maxDiff,
+      meanByShift: SHIFTS.map(([dx, dy], k) => ({ dx, dy, mean: mean[k] })),
+    }
+    let top = vegTop
+    meta.source = 'vegetation classes 3-5'
+    if (!vegPoints) {
+      top = firstTop
+      meta.source = `first returns where at least ${MULTI_RETURN_MIN * 100}% split (no vegetation classes in the project)`
+      for (let y = 1; y < g.H - 1; y++) for (let x = 1; x < g.W - 1; x++) {
+        let f = 0, m = 0
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const j = (y + dy) * g.W + x + dx; f += firstN[j]; m += splitN[j] }
+        if (!(f && m / f >= MULTI_RETURN_MIN)) firstTop[y * g.W + x] = -Infinity
+      }
+    }
+    chm = new Float32Array(n)
+    for (let i = 0; i < n; i++) chm[i] = top[i] > -Infinity ? Math.max(0, top[i] - dem[i]) : 0
+    fs.writeFileSync(chmFile, Buffer.from(chm.buffer))
+    fs.writeFileSync(metaFile, JSON.stringify(meta, null, 1))
+  }
+
+  const c = meta.check
+  const best = c.meanByShift.reduce((a, b) => (b.mean < a.mean ? b : a))
+  console.log(`  canopy from ${meta.source}; ${c.groundPoints} ground points vs the DEM: median ${c.medianDiff.toFixed(2)} m, ` +
+    `95th percentile ${c.p95Diff.toFixed(2)} m, max ${c.maxDiff.toFixed(2)} m; ` +
+    `mean ${c.meanByShift[4].mean.toFixed(3)} m unshifted, best shift (${best.dx}, ${best.dy}) px`)
+  if (!(c.medianDiff < 0.5)) throw new Error(`Lidar ground disagrees with the DEM (median ${c.medianDiff.toFixed(2)} m): wrong CRS or units?`)
+  if (best.dx !== 0 || best.dy !== 0) throw new Error(`Lidar ground matches the DEM best when shifted (${best.dx}, ${best.dy}) px`)
+
+  // A hole is covered when every point of its bounds (sampled every 10 yd) lies in a lidar tile. Tile extents
+  // are padded 1 m: neighbouring tiles' headers leave centimetre gaps between them.
+  const covered = course.holes.map((h, i) => {
+    const { min, max } = h.bounds
+    for (let x = min.x; x <= max.x + 9.99; x += 10) for (let y = min.y; y <= max.y + 9.99; y += 10) {
+      const u = toUtm(frames[i].toCourse({ x: Math.min(x, max.x), y: Math.min(y, max.y) }))
+      if (!meta.tiles.some(t => u.e >= t.minE - 1 && u.e <= t.maxE + 1 && u.n >= t.minN - 1 && u.n <= t.maxN + 1)) return false
+    }
+    return true
+  })
+  return { chm, project, covered }
+}
+
+/** The LAS tile must be in metres in the course's UTM zone (NAD83 or NAD83(2011)), like the DEM grid. */
+function checkCrs(header, tile) {
+  const { epsg, wkt } = lasCrs(header)
+  const okEpsg = epsg === 26900 + zone || epsg === 6329 + zone // NAD83 / UTM, NAD83(2011) / UTM
+  const okWkt = wkt && new RegExp(`UTM zone ${zone}N`, 'i').test(wkt) && /UNIT\["(metre|meter)"/i.test(wkt)
+  if (!okEpsg && !okWkt) throw new Error(`${tile.title}: unexpected CRS (EPSG ${epsg}); expected UTM zone ${zone}N in metres`)
+  if (!checkCrs.logged) { checkCrs.logged = true; console.log(`  lidar CRS: EPSG ${epsg}${wkt ? ' (' + (wkt.match(/PROJ(?:CS|CRS)\["([^"]+)"/)?.[1] ?? '') + ')' : ''}`) }
+}
+
+/** Hole-frame point for a UTM point: Newton's method on the forward conversion (which is nearly affine here). */
+function utmToLocal(frame, e, n, hint) {
+  let p = { ...hint }
+  for (let k = 0; k < 8; k++) {
+    const f = toUtm(frame.toCourse(p))
+    const dx = toUtm(frame.toCourse({ x: p.x + 1, y: p.y })), dy = toUtm(frame.toCourse({ x: p.x, y: p.y + 1 }))
+    const a = dx.e - f.e, b = dy.e - f.e, c = dx.n - f.n, d = dy.n - f.n, det = a * d - b * c
+    const re = e - f.e, rn = n - f.n
+    p = { x: p.x + (d * re - b * rn) / det, y: p.y + (a * rn - c * re) / det }
+    if (Math.abs(re) + Math.abs(rn) < 1e-7) break
+  }
+  return p
+}
+
+/**
+ * Is a hole-frame point inside the course: strictly within the bounds and not in the hole's OB area (even-odd).
+ * Points on the bounds edge count as outside: there the OB ring's own edge makes the test ambiguous.
+ */
+const inCourse = (hole, p) => {
+  const { min, max } = hole.bounds
+  return p.x > min.x && p.x < max.x && p.y > min.y && p.y < max.y &&
+    !hole.areas.some(a => a.surface === 'ob' && inside(p, a.points))
+}
+
+/**
+ * Traces the tree stands inside the course and puts them on every covered hole in place of its OSM trees
+ * inside the course. OSM trees lying wholly outside the course (in OB) stay as they are; of those that straddle
+ * the boundary, the part outside is kept (osmOutside).
+ */
+function replaceTrees(lidar, g) {
+  const { W, H } = g
+  const toPx = u => ({ x: u.e - g.e0, y: g.n1 - u.n })
+  // The course on the 1 m grid: each hole's bounds minus its OB area (the importer's course boundary).
+  const course1m = new Uint8Array(W * H), tmp = new Uint8Array(W * H)
+  course.holes.forEach((h, i) => {
+    const local = p => toPx(toUtm(frames[i].toCourse(p)))
+    const { min, max } = h.bounds
+    const rect = [{ x: min.x, y: min.y }, { x: max.x, y: min.y }, { x: max.x, y: max.y }, { x: min.x, y: max.y }].map(local)
+    const rows = []
+    fillPolygon(rect, W, H, (y, x0, x1) => { tmp.fill(1, y * W + x0, y * W + x1); rows.push(y) })
+    for (const a of h.areas) if (a.surface === 'ob') fillPolygon(a.points.map(local), W, H, (y, x0, x1) => tmp.fill(0, y * W + x0, y * W + x1))
+    for (const y of new Set(rows)) for (let k = y * W; k < (y + 1) * W; k++) { course1m[k] |= tmp[k]; tmp[k] = 0 }
+  })
+
+  let mask = new Uint8Array(W * H)
+  for (let k = 0; k < mask.length; k++) mask[k] = lidar.chm[k] >= TREE_MIN_M ? 1 : 0
+  mask = closeMask(mask, W, H, CLOSE_M)
+  for (let k = 0; k < mask.length; k++) mask[k] &= course1m[k]
+  mask = dropSmallBlobs(mask, W, H, MIN_STAND_M2)
+
+  // Rings in UTM metres, simplified; holes (clearings) joined to the stand around them by a zero-width cut.
+  const rings = traceMask(mask, W, H).map(r => simplify(r, SIMPLIFY_M)).filter(r => r.length >= 3)
+  const outers = rings.filter(r => signedArea(r) < 0), holes = rings.filter(r => signedArea(r) > 0)
+  const withHoles = outers.map(r => ({ ring: r, area: area(r), holes: [] }))
+  for (const h of holes) {
+    const host = withHoles.filter(o => inside(h[0], o.ring)).sort((a, b) => a.area - b.area)[0]
+    if (host) host.holes.push(h)
+  }
+  const stands = withHoles.map(({ ring, holes: hs }) => hs.reduce(bridge, ring))
+    .map(r => r.map(p => ({ e: g.e0 + p.x, n: g.n1 - p.y })))
+  let total = 0
+  for (const o of withHoles) total += o.area - o.holes.reduce((s, h) => s + area(h), 0)
+  console.log(`  ${stands.length} tree stands, ${holes.length} clearings, ${Math.round(total / YD_TO_M / YD_TO_M)} yd² inside the course`)
+
+  course.holes.forEach((hole, i) => {
+    if (!lidar.covered[i]) { console.log(`  hole ${hole.number}: not covered by the lidar; keeping its OSM trees`); return }
+    const { min, max } = hole.bounds
+    const hint = { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 }
+    const box = utmBox([{ x: min.x, y: min.y }, { x: max.x, y: min.y }, { x: max.x, y: max.y }, { x: min.x, y: max.y }]
+      .map(p => toUtm(frames[i].toCourse(p))))
+    const add = []
+    for (const s of stands) {
+      const sb = s.box ??= utmBox(s)
+      if (sb.e1 < box.e0 || sb.e0 > box.e1 || sb.n1 < box.n0 || sb.n0 > box.n1) continue
+      const ring = clipRect(s.map(u => utmToLocal(frames[i], u.e, u.n, hint)), min, max)
+      if (ring.length < 3 || area(ring) <= 1) continue
+      const points = ring.map(round1)
+      // Kept only with a corner in the course, which is also how a re-run recognises (and replaces) it.
+      if (points.some(p => inCourse(hole, p))) add.push({ surface: 'trees', points })
+    }
+    const straddling = hole.areas.filter(a => a.surface === 'trees' && a.points.some(p => inCourse(hole, p)))
+    hole.areas = hole.areas.filter(a => !straddling.includes(a)).concat(osmOutside(hole, straddling), add)
+    hole.areas.sort((a, b) => ORDER.indexOf(a.surface) - ORDER.indexOf(b.surface))
+  })
+}
+
+/**
+ * The part of the given trees areas lying more than OUTSIDE_GAP_YD outside the course, traced on a 1 yd grid in
+ * the hole frame. Every corner of the result is outside the course, so a re-run keeps it as it is; lidar stands
+ * (inside the course) give nothing here, which is what makes a re-run reproduce its input.
+ */
+const OUTSIDE_GAP_YD = 3
+function osmOutside(hole, areas) {
+  if (!areas.length) return []
+  const { min, max } = hole.bounds
+  const w = max.x - min.x, h = max.y - min.y
+  const px = a => a.points.map(p => ({ x: p.x - min.x, y: p.y - min.y }))
+  const course = new Uint8Array(w * h).fill(1), trees = new Uint8Array(w * h)
+  for (const a of hole.areas) if (a.surface === 'ob') fillPolygon(px(a), w, h, (y, x0, x1) => course.fill(0, y * w + x0, y * w + x1))
+  for (const a of areas) fillPolygon(px(a), w, h, (y, x0, x1) => trees.fill(1, y * w + x0, y * w + x1))
+  const near = dilateMask(course, w, h, OUTSIDE_GAP_YD)
+  for (let k = 0; k < trees.length; k++) trees[k] &= 1 - near[k]
+  const out = []
+  for (const ring of traceMask(dropSmallBlobs(trees, w, h, MIN_STAND_M2), w, h)) {
+    if (signedArea(ring) > 0) continue // holes in an outside wood: rare, and outside the course anyway
+    const points = simplify(ring, 1).map(p => round1({ x: p.x + min.x, y: p.y + min.y }))
+    if (points.length >= 3 && area(points) > 1 && !points.some(p => inCourse(hole, p))) out.push({ surface: 'trees', points })
+  }
+  return out
+}
+
+const utmBox = pts => ({
+  e0: Math.min(...pts.map(u => u.e)), e1: Math.max(...pts.map(u => u.e)),
+  n0: Math.min(...pts.map(u => u.n)), n1: Math.max(...pts.map(u => u.n)),
+})
+
+/** Joins a hole ring into an outline by a zero-width cut from the outline's nearest vertex. */
+function bridge(outer, hole) {
+  let bo = 0, bh = 0, best = Infinity
+  for (let j = 0; j < hole.length; j++) for (let k = 0; k < outer.length; k++) {
+    const d = (outer[k].x - hole[j].x) ** 2 + (outer[k].y - hole[j].y) ** 2
+    if (d < best) { best = d; bo = k; bh = j }
+  }
+  return [...outer.slice(0, bo + 1), ...hole.slice(bh), ...hole.slice(0, bh + 1), ...outer.slice(bo)]
+}
+
+/** Canopy per node: the tallest 1 m cell in the node's 2 yd square (16 samples), Uint8 in 0.25 m units. */
+function holeCanopy(chm, g, frame, origin, cols, rows) {
+  const out = new Uint8Array(cols * rows)
+  const offs = [-0.75, -0.25, 0.25, 0.75].map(f => f * CELL_YD)
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    let m = 0
+    for (const dy of offs) for (const dx of offs) {
+      const u = toUtm(frame.toCourse({ x: origin.x + c * CELL_YD + dx, y: origin.y + r * CELL_YD + dy }))
+      const k = pixelOf(g, u.e, u.n)
+      if (k >= 0 && chm[k] > m) m = chm[k]
+    }
+    out[r * cols + c] = Math.min(255, Math.round(m / CANOPY_UNIT_M))
+  }
+  return out
+}
+
+/** Area (yd²) where the hole's surface is trees, sampled every 2 yd: inside the course and over all its bounds. */
+function treeArea(hole) {
+  if (!hole.areas.some(a => a.surface === 'trees')) return { inCourse: 0, all: 0 }
+  const boxes = hole.areas.map(a => ({
+    x0: Math.min(...a.points.map(p => p.x)), x1: Math.max(...a.points.map(p => p.x)),
+    y0: Math.min(...a.points.map(p => p.y)), y1: Math.max(...a.points.map(p => p.y)),
+  }))
+  const hit = (k, p) => { const b = boxes[k]; return p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1 && inside(p, hole.areas[k].points) }
+  let inC = 0, all = 0
+  const { min, max } = hole.bounds
+  for (let y = min.y + 1; y < max.y; y += 2) for (let x = min.x + 1; x < max.x; x += 2) {
+    const p = { x, y }
+    let top = -1
+    for (let k = hole.areas.length - 1; k >= 0; k--) if (hit(k, p)) { top = k; break }
+    if (top < 0 || hole.areas[top].surface !== 'trees') continue
+    all += 4
+    if (inCourse(hole, p)) inC += 4
+  }
+  return { inCourse: inC, all }
 }
 
 /** Replace NoData with the nearest valid value (multi-source breadth-first fill). */
