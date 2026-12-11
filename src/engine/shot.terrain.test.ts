@@ -104,7 +104,11 @@ describe('plays-like carry', () => {
     })
   })
 
-  it('a flat terrain grid gives bit-identical results to the bare hole', () => {
+  it('a flat terrain grid gives the same results as the bare hole (rolling integrates, so to 1e-9; rollPath is terrain-only)', () => {
+    // Task 5: the roll is integrated, so positions agree to float rounding rather than bit for bit.
+    const norm = (r: object) => JSON.parse(JSON.stringify(r, (k, v) => (k === 'rollPath' ? undefined : typeof v === 'number' ? Math.round(v * 1e9) / 1e9 : v)))
+    // one surface everywhere: a ball that rolls across a surface edge now changes friction (Task 5), as it should
+    const wideFairway: Hole = { ...openFairwayHole, areas: [{ surface: 'fairway', points: [{ x: -600, y: -600 }, { x: 600, y: -600 }, { x: 600, y: 900 }, { x: -600, y: 900 }] }] }
     const shots: ShotInput[] = [
       { club: '7i', swing: 'full', aim: aimAhead(150) },
       { club: 'D', swing: 'full', aim: aimAhead(250) },
@@ -114,10 +118,26 @@ describe('plays-like carry', () => {
     ]
     shots.forEach((shot, i) => {
       for (let seed = 1; seed <= 20; seed++) {
-        const a = simulateShot(ctxFor(openFairwayHole), from, shot, makeRng(seed * 7 + i))
-        const b = simulateShot(ctxFor(withFlat(openFairwayHole)), from, shot, makeRng(seed * 7 + i))
-        expect(b).toEqual(a)
+        const a = simulateShot(ctxFor(wideFairway), from, shot, makeRng(seed * 7 + i))
+        const b = simulateShot(ctxFor(withFlat(wideFairway)), from, shot, makeRng(seed * 7 + i))
+        expect(norm(b)).toEqual(norm(a))
       }
     })
+  })
+})
+
+describe('roll on slopes', () => {
+  const shot: ShotInput = { club: '7i', swing: '1/2', aim: aimAhead(100) }
+  it('flat terrain rolls like no terrain and sets rollPath only on terrain holes', () => {
+    const none = simulateShot(ctxFor(openFairwayHole), from, shot, calmRng())
+    const flat = simulateShot(ctxFor(withFlat(openFairwayHole)), from, shot, calmRng())
+    expect(dist(flat.end.pos, none.end.pos)).toBeLessThan(1e-6)
+    expect(none.rollPath).toBeUndefined()
+    expect(flat.rollPath![0]).toEqual(flat.carryPoint)
+  })
+  it('a ball landing on a side slope finishes downslope of the flat result', () => {
+    const flat = simulateShot(ctxFor(withFlat(openFairwayHole)), from, shot, calmRng())
+    const tilted = simulateShot(ctxFor(withPlane(openFairwayHole, 0.06, 0)), from, shot, calmRng())
+    expect(tilted.end.pos.x).toBeLessThan(flat.end.pos.x - 0.3)
   })
 })

@@ -16,6 +16,11 @@ function buildTerrain(hole: Hole, height: (x: number, y: number) => number): Hol
   return { origin: { x: ox, y: oy }, cell: CELL, cols, rows, heights, teeElevationM: 0 }
 }
 
+/** The hole with terrain of the given height function (yards). */
+export function withTerrain(hole: Hole, height: (x: number, y: number) => number): Hole {
+  return { ...hole, terrain: buildTerrain(hole, height) }
+}
+
 /** The hole on a tilted plane: height (yards) = gx * x + gy * y. */
 export function withPlane(hole: Hole, gx: number, gy: number): Hole {
   return { ...hole, terrain: buildTerrain(hole, (x, y) => gx * x + gy * y) }

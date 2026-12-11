@@ -5,7 +5,8 @@ import { bearing, dist, firstCrossing, lineBlocked, pointInPolygon, project, sur
 import { samplePutts } from './putting'
 import { windEffect, type Wind } from './wind'
 import { wedgeShort } from './data/wedges'
-import { descentDeg, hasTerrain, heightAt, playsLike } from './terrain'
+import { descentDeg, hasTerrain, heightAt, playsLike, slopeAt } from './terrain'
+import { HOLD_SLOPE, rollOnTerrain } from './roll'
 
 /** `wind` undefined means calm. */
 export type SimContext = { hole: Hole; bag: BagModel; pressure: number; wind?: Wind }
@@ -21,6 +22,8 @@ export type ShotResult = {
   path: Vec2[]
   events: ShotEvent[]
   putts?: number
+  /** Set only on terrain holes: the ball's roll from carry point to rest, sampled every 2 yd (a single point when it did not roll). */
+  rollPath?: Vec2[]
   /** Set only on a mishit: the share (0-1) of the intended carry the ball flew. */
   mishitFraction?: number
 }
@@ -253,7 +256,25 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
   const landing = surfaceAt(hole, carryPoint)
   let roll = rollYds * surfaceRoll(landing) * (mishit ? 0.5 : 1)
   if (isPunch) roll = Math.min(roll, PUNCH_MAX_ROLL)
-  let finalPoint = project(carryPoint, angle, roll)
+  let finalPoint: Vec2
+  let rollPath: Vec2[] | undefined
+  if (hasTerrain(hole)) {
+    const f = surfaceRoll(landing)
+    const sl = slopeAt(hole, carryPoint)
+    if (f > 0 && (roll > 0 || Math.hypot(sl.x, sl.y) > HOLD_SLOPE / f)) {
+      // roll integrates over the slope; punch keeps its roll limit (the factor scales flat roll to roll)
+      let flatRoll = rollYds * (mishit ? 0.5 : 1)
+      if (isPunch) flatRoll = Math.min(flatRoll, PUNCH_MAX_ROLL / f)
+      const r = rollOnTerrain(hole, carryPoint, angle, flatRoll, surfaceRoll)
+      finalPoint = r.end
+      rollPath = r.path
+    } else {
+      finalPoint = project(carryPoint, angle, roll)
+      rollPath = [carryPoint, finalPoint]
+    }
+  } else {
+    finalPoint = project(carryPoint, angle, roll)
+  }
 
   // 4. trees on the flight path. Trees are obstacles as well as a lie: from inside a stand the
   // check starts TREES_ESCAPE_YDS along the flight line (just clears the ball's own lie), so the ball has to
@@ -272,6 +293,7 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
         const along = Math.min(dist(from.pos, carryPoint), dist(from.pos, crossing.point) + 10 * rng.next())
         carryPoint = project(from.pos, angle, along)
         finalPoint = carryPoint
+        if (rollPath) rollPath = [carryPoint]
       }
     }
   }
@@ -297,6 +319,7 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
     events,
   }
   if (intendedCarry) result.intendedCarry = intendedCarry
+  if (rollPath) result.rollPath = rollPath
   if (mishitFraction !== undefined) result.mishitFraction = mishitFraction
   if (end.surface === 'green' && penalty === 0) {
     // 5. putts
