@@ -1,9 +1,12 @@
 import * as THREE from 'three'
 import { pointInPolygon, surfaceAt } from '../engine/geometry'
-import { hasTerrain } from '../engine/terrain'
+import { canopyAt, hasTerrain } from '../engine/terrain'
 import type { Area, Hole, Surface, Vec2 } from '../engine/types'
 import { COLORS, FLAG_H, FOG, HEMI_INTENSITY, LAYER_GAP, STAKE_SPACING, SUN_INTENSITY, YARDS_PER_TREE_AREA } from './style'
 import { buildTerrainMesh, lowestEdge, meshHeightAt, meshStride, type TerrainPainter } from './terrainMesh'
+
+/** Canopy height (yards) at which a tree is drawn at its modelled size (scale 1). */
+const TREE_SCALE_YDS = 8
 
 /** Seeded random in (0,1), the same generator the look reference used. */
 export function rng(seed: number): () => number {
@@ -239,7 +242,10 @@ export function buildScene(hole: Hole): { scene: THREE.Scene; ground: (p: Vec2) 
     for (let tries = 0; got < want && tries < want * 12; tries++) {
       const p = { x: x0 + rand() * (x1 - x0), y: y0 + rand() * (y1 - y0) }
       if (!pointInPolygon(p, a.points)) continue
-      spots.push({ x: p.x, y: p.y, s: 0.8 + rand() * 0.5, c: Math.floor(rand() * COLORS.trees.length) })
+      const rs = 0.8 + rand() * 0.5
+      // lidar canopy sizes the tree (random size only where the hole has no canopy data)
+      const s = hole.terrain?.canopy ? Math.min(2.2, Math.max(0.6, canopyAt(hole, p) / TREE_SCALE_YDS)) : rs
+      spots.push({ x: p.x, y: p.y, s, c: Math.floor(rand() * COLORS.trees.length) })
       got++
     }
   }

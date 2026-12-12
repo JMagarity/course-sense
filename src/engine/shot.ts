@@ -5,7 +5,8 @@ import { bearing, dist, firstCrossing, lineBlocked, pointInPolygon, project, sur
 import { samplePutts } from './putting'
 import { windEffect, type Wind } from './wind'
 import { wedgeShort } from './data/wedges'
-import { descentDeg, hasTerrain, heightAt, playsLike, slopeAt } from './terrain'
+import { canopyAt, descentDeg, hasTerrain, heightAt, playsLike, slopeAt } from './terrain'
+import { APEX_PER_CARRY, apexFor, arcHeight } from './flight'
 import { HOLD_SLOPE, rollOnTerrain } from './roll'
 
 /** `wind` undefined means calm. */
@@ -125,6 +126,10 @@ const TREE_DEPTH_SCALE = 12
 const TREE_HIT_CAP = 0.97
 /** From inside trees, the tree check starts this far (yd) along the flight line: just clears the ball's own lie. */
 const TREES_ESCAPE_YDS = 3
+/** Clearance over the canopy a ball needs to fly over trees, in yards. */
+const TREE_CLEARANCE = 1
+/** Spacing of the clearance samples along the flight inside a stand, in yards. */
+const CLEARANCE_STEP = 2
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
@@ -164,11 +169,36 @@ export function allowedSwings(ctx: SimContext, from: BallState, club: ClubId): S
 }
 
 /**
+ * Whether the ball flies over the stand it enters at `entry`: from there every CLEARANCE_STEP yd along the flight
+ * while still inside trees (and at the landing point), its height above the ground (the arc's ground rising
+ * linearly from the start to the landing height) must exceed the canopy there plus TREE_CLEARANCE.
+ */
+function clearsTrees(hole: Hole, start: Vec2, landing: Vec2, entry: Vec2, flight: number, shot: ShotInput): boolean {
+  const g0 = heightAt(hole, start)
+  const gL = heightAt(hole, landing)
+  const apex = Math.min(apexFor(shot), APEX_PER_CARRY * flight)
+  const ux = (landing.x - start.x) / flight
+  const uy = (landing.y - start.y) / flight
+  const d0 = dist(start, entry)
+  for (let d = d0; ; d += CLEARANCE_STEP) {
+    const last = d >= flight
+    const dd = last ? flight : d
+    const p = last ? landing : { x: start.x + ux * dd, y: start.y + uy * dd }
+    if (dd > d0 && surfaceAt(hole, p) !== 'trees') return true
+    const u = dd / flight
+    const above = arcHeight(g0, gL, apex, u) - (g0 + (gL - g0) * u)
+    if (above <= canopyAt(hole, p) + TREE_CLEARANCE) return false
+    if (last) return true
+  }
+}
+
+/**
  * Simulates one shot. Random draws happen in this fixed order:
  *   1. mishit roll (rng.next, skipped for punch)
  *   2. carry noise (rng.normal)
  *   3. direction noise (rng.normal)
- *   4. tree-hit roll (rng.next) and, on a hit, drop distance (rng.next)
+ *   4. tree-hit roll (rng.next; drawn whenever the flight crosses trees, even if it clears low canopy)
+ *      and, on a hit, drop distance (rng.next)
  *   5. putts (samplePutts), if the ball finishes on the green
  * Full-swing, partial and punch shots always travel the club's distance along
  * the aim line; the aim's distance is never used (Review Focus 2). Short-game
@@ -286,7 +316,9 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
     const crossing = firstCrossing(hole, project(from.pos, angle, treeStart), carryPoint, 'trees')
     if (crossing) {
       // Each yard of canopy is another chance to clip a branch: a deep stand is not a single row.
-      const pHit = Math.min(TREE_HIT_CAP, TREE_HIT_MULT[launch] * (1 - Math.exp(-crossing.depth / TREE_DEPTH_SCALE)))
+      const pHit = hole.terrain?.canopy && clearsTrees(hole, from.pos, carryPoint, crossing.point, flight, shot)
+        ? 0
+        : Math.min(TREE_HIT_CAP, TREE_HIT_MULT[launch] * (1 - Math.exp(-crossing.depth / TREE_DEPTH_SCALE)))
       if (rng.next() < pHit) {
         events.push('trees')
         intendedCarry = carryPoint

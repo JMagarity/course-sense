@@ -4,7 +4,7 @@ import { buildBag } from './player'
 import { makeRng, type Rng } from './rng'
 import { dist } from './geometry'
 import { descentDeg, playsLike } from './terrain'
-import { withPlane, withFlat } from './__fixtures__/terrainHoles'
+import { withPlane, withFlat, withCanopy } from './__fixtures__/terrainHoles'
 import type { BallState, ClubId, Hole, ShotInput, Swing, Vec2 } from './types'
 import { openFairwayHole, OPEN_FAIRWAY_BALL, deepRoughTreesHole, DEEP_ROUGH_TREES_BALL } from '../course/fixtures'
 
@@ -142,5 +142,62 @@ describe('roll on slopes', () => {
     const flat = simulateShot(ctxFor(withFlat(openFairwayHole)), from, shot, calmRng())
     const tilted = simulateShot(ctxFor(withPlane(openFairwayHole, 0.06, 0)), from, shot, calmRng())
     expect(tilted.end.pos.x).toBeLessThan(flat.end.pos.x - 0.3)
+  })
+})
+
+describe("clearing low trees", () => {
+  const YD_PER_M = 1 / 0.9144
+  const stand = (y0: number, y1: number): Hole => ({
+    ...openFairwayHole,
+    areas: [...openFairwayHole.areas, { surface: "trees", points: [{ x: -60, y: y0 }, { x: 60, y: y0 }, { x: 60, y: y1 }, { x: -60, y: y1 }] }],
+  })
+  const start: BallState = { pos: { x: 0, y: 100 }, surface: "fairway" }
+  const treeHits = (hole: Hole, shot: ShotInput, seeds = 200): number => {
+    let n = 0
+    for (let seed = 1; seed <= seeds; seed++) {
+      const r = simulateShot(ctxFor(hole), start, shot, makeRng(seed))
+      if (r.events.includes("mishit")) continue
+      if (r.events.includes("trees")) n++
+    }
+    return n
+  }
+
+  it("a full wedge over a 6 m stand 20 yd ahead never hits it", () => {
+    const hole = stand(120, 130)
+    const shot: ShotInput = { club: "SW", swing: "full", aim: { x: 0, y: 190 } }
+    expect(treeHits(hole, shot)).toBeGreaterThan(0) // without canopy data the stand is a wall
+    expect(treeHits(withCanopy(hole, () => 6 * YD_PER_M), shot)).toBe(0)
+  })
+
+  it("a driver into a 25 m stand at 150 yd hits as often as without canopy data", () => {
+    const hole = stand(250, 290)
+    const shot: ShotInput = { club: "D", swing: "full", aim: { x: 0, y: 340 } }
+    const bare = treeHits(withFlat(hole), shot)
+    expect(bare).toBeGreaterThan(0)
+    expect(treeHits(withCanopy(hole, () => 25 * YD_PER_M), shot)).toBe(bare)
+  })
+
+  it("the draw sequence with canopy data is the bare one up to a missed tree roll", () => {
+    const log = (hole: Hole, shot: ShotInput, seed: number): string[] & { hit?: boolean; flies?: number } => {
+      const out: string[] = []
+      const base = makeRng(seed)
+      const rng: Rng = { next: () => { out.push("next"); return base.next() }, normal: () => { out.push("normal"); return base.normal() } }
+      const r = simulateShot(ctxFor(hole), start, shot, rng)
+      return Object.assign(out, { hit: r.events.includes("trees"), flies: dist(start.pos, r.intendedCarry ?? r.carryPoint) })
+    }
+    const wedge: ShotInput = { club: "SW", swing: "full", aim: { x: 0, y: 190 } }
+    const driver: ShotInput = { club: "D", swing: "full", aim: { x: 0, y: 340 } }
+    for (let seed = 1; seed <= 40; seed++) {
+      const low = stand(120, 130)
+      const bare = log(withFlat(low), wedge, seed)
+      const clear = log(withCanopy(low, () => 6 * YD_PER_M), wedge, seed)
+      expect(clear.length).toBeLessThanOrEqual(bare.length)
+      expect([...clear]).toEqual(bare.slice(0, clear.length))
+      const nexts = (l: string[]) => l.filter(k => k === "next").length
+      // the tree roll is always drawn when the flight crosses the stand; the drop draw only on a hit
+      expect(nexts(clear)).toBe(nexts(log(withFlat(openFairwayHole), wedge, seed)) + 1 + (clear.hit ? 1 : 0) - (clear.flies! > 25 ? 0 : 1))
+      const high = stand(250, 290)
+      expect(log(withCanopy(high, () => 25 * YD_PER_M), driver, seed)).toEqual(log(withFlat(high), driver, seed))
+    }
   })
 })

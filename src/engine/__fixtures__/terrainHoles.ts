@@ -30,3 +30,14 @@ export function withPlane(hole: Hole, gx: number, gy: number): Hole {
 export function withFlat(hole: Hole): Hole {
   return { ...hole, terrain: buildTerrain(hole, () => 0) }
 }
+
+/** The hole (with terrain, flat if it has none) whose trees carry canopy `height(x, y)` yards at every node. */
+export function withCanopy(hole: Hole, height: (x: number, y: number) => number): Hole {
+  const base = hole.terrain ? hole : withFlat(hole)
+  const t = base.terrain!
+  const canopy = new Float32Array(t.cols * t.rows)
+  for (let r = 0; r < t.rows; r++) {
+    for (let c = 0; c < t.cols; c++) canopy[r * t.cols + c] = height(t.origin.x + c * t.cell, t.origin.y + r * t.cell)
+  }
+  return { ...base, terrain: { ...t, canopy } }
+}

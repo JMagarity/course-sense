@@ -1,8 +1,11 @@
+import { APEX_PER_CARRY, apexFor, arcHeight } from '../engine/flight'
 import { dist } from '../engine/geometry'
 import { shotSeed } from '../engine/rng'
 import type { ShotResult } from '../engine/shot'
 import type { Surface, ShotInput, Vec2 } from '../engine/types'
 import { CALM, windEffect, type Wind } from '../engine/wind'
+
+export { APEX_PER_CARRY, arcHeight }
 
 export type Point3 = { x: number; y: number; z: number }
 export type FlightPhase = 'hold' | 'flight' | 'bounce' | 'roll' | 'drop' | 'rest'
@@ -25,26 +28,11 @@ export function cosmeticSeed(roundSeed: number, holeNumber: number, stroke: numb
 const HOLD = 0.4
 /** Longest a whole shot plays (hold, flight, bounces and roll), in seconds. */
 export const MAX_DURATION = 5.5
-/** The apex is at most this fraction of the actual carry, so a topped or short shot flies low. */
-export const APEX_PER_CARRY = 0.3
 const TREE_DROP = 0.35
 /** Share of its sideways miss the ball starts out with (it bends out to the rest); a mishit starts nearer the aim line. */
 export const CURVE_START = 0.35
 export const MISHIT_CURVE_START = 0.1
 const SHORT_GAME = new Set(['chip', 'pitch', 'lob'])
-
-function apexFor(shot: ShotInput): number {
-  switch (shot.swing) {
-    case 'punch': return 8
-    case 'chip': return 3
-    case 'pitch': return 10
-    case 'lob': return 20
-  }
-  const wood = shot.club === 'D' || shot.club === '3W' || shot.club === '5W'
-  const wedge = shot.club === 'PW' || shot.club === 'GW' || shot.club === 'SW' || shot.club === 'LW'
-  const base = wood || wedge ? 30 : 27
-  return base * (shot.swing === '3/4' ? 0.85 : shot.swing === '1/2' ? 0.7 : 1)
-}
 
 /** How much a surface keeps of the bounce height budget. */
 function bounceScale(surface: Surface): number {
@@ -60,20 +48,6 @@ const lerp = (a: number, b: number, u: number) => a + (b - a) * u
 const lerp2 = (a: Vec2, b: Vec2, u: number): Vec2 => ({ x: lerp(a.x, b.x, u), y: lerp(a.y, b.y, u) })
 const easeOut = (u: number) => 1 - (1 - u) ** 3
 const arc = (h: number, u: number) => 4 * h * u * (1 - u)
-
-/**
- * Height (yards) of the ball a fraction `u` of the way through a flight from ground height `g0` to `gL`:
- * a parabola from g0 to gL whose top is `apex` over the higher of the two, so a ball always rises after
- * launch and comes down onto the landing. On level ground it is exactly the flat arc, offset by the ground.
- */
-export function arcHeight(g0: number, gL: number, apex: number, u: number): number {
-  if (g0 === gL) return g0 + arc(apex, u)
-  const H = Math.max(g0, gL) + apex
-  const a = Math.sqrt(H - g0), b = Math.sqrt(H - gL)
-  const top = a / (a + b)
-  const k = a + b
-  return H - k * k * (u - top) * (u - top)
-}
 
 type Seg = { phase: FlightPhase; d: number; pos: (u: number) => Point3 }
 
