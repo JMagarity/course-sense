@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { surfaceAt, pointInPolygon, firstCrossing, lineBlocked, dist, bearing, project, distToSurface } from './geometry'
+import { surfaceAt, pointInPolygon, firstCrossing, lineBlocked, dist, bearing, project, distToSurface, cachedGridHoles } from './geometry'
 import type { Hole, Area, Surface } from './types'
 
 const sq = (x0: number, y0: number, x1: number, y1: number) => [
@@ -153,5 +153,25 @@ describe('cell grids (built once a hole is asked about often) give the plain ans
     let diffs = 0
     for (const p of pts) if (surfaceAt(hole, p) !== surfaceAt(plain(), p)) diffs++
     expect(diffs).toBe(0)
+  })
+})
+
+describe('grid cache', () => {
+  it('keeps the grids of at most 2 holes, and an evicted hole still answers the same', () => {
+    const holes = [0, 1, 2].map(i =>
+      mkHole([area('fairway', sq(-20, 0, 20, 300)), area('trees', sq(30 + i, 50, 60, 250)), area('bunker', sq(-5, 100, 5, 110))]),
+    )
+    const ask = (h: Hole) => {
+      const out: unknown[] = []
+      for (let k = 0; k < 60; k++) {
+        out.push(surfaceAt(h, { x: k - 10, y: 4 * k }))
+        out.push(firstCrossing(h, { x: -40, y: 4 * k }, { x: 80, y: 4 * k + 10 }, 'trees'))
+      }
+      return JSON.stringify(out)
+    }
+    const first = holes.map(ask) // builds grids for all three (each asked about more than 50 times)
+    expect(cachedGridHoles()).toBeLessThanOrEqual(2)
+    expect(ask(holes[0])).toBe(first[0]) // rebuilt after eviction, same answers
+    expect(cachedGridHoles()).toBeLessThanOrEqual(2)
   })
 })

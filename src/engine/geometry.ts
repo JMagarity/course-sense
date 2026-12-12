@@ -373,25 +373,52 @@ function runLengths(g: CellGrid): Uint8Array {
   return out
 }
 
-// Grids are cached per areas array (course data is static) and rebuilt if the array's length changes.
+// Per areas array: how often it has been asked about, and each surface's areas with box and raster (cheap, kept
+// as long as the areas). Built grids are large (megabytes on a real course), so only those of the most recently
+// used few areas arrays are kept; an evicted hole's grids are rebuilt on its next use. Course data is static;
+// an areas array whose length changes starts afresh.
 type SurfaceGrid = { grid: CellGrid; areas: Hole['areas'] }
 type AnyGrid = { grid: CellGrid; run: Uint8Array }
-type HoleGrids = {
-  length: number
-  surface?: SurfaceGrid | null
-  surfaceUses: number
-  bySurface: Map<Surface, { polys: Candidate[]; grid?: AnyGrid | null; uses: number }>
-}
+type HoleState = { length: number; surfaceUses: number; bySurface: Map<Surface, { polys: Candidate[]; uses: number }> }
+type HoleGrids = { length: number; surface?: SurfaceGrid | null; bySurface: Map<Surface, AnyGrid | null> }
 /** Grids cost a few ms to build: only for areas asked about this often (not one-off hole copies). */
 const GRID_AFTER_USES = 50
-const gridCache = new WeakMap<Hole['areas'], HoleGrids>()
-function gridsOf(areas: Hole['areas']): HoleGrids {
-  let g = gridCache.get(areas)
-  if (!g || g.length !== areas.length) {
-    g = { length: areas.length, bySurface: new Map(), surfaceUses: 0 }
-    gridCache.set(areas, g)
+/** Areas arrays whose grids are kept: the hole being worked on and the one before. */
+const MAX_GRID_HOLES = 2
+const stateCache = new WeakMap<Hole['areas'], HoleState>()
+function stateOf(areas: Hole['areas']): HoleState {
+  let st = stateCache.get(areas)
+  if (!st || st.length !== areas.length) {
+    st = { length: areas.length, surfaceUses: 0, bySurface: new Map() }
+    stateCache.set(areas, st)
   }
+  return st
+}
+/** Built grids, least recently used first. */
+const gridCache = new Map<Hole['areas'], HoleGrids>()
+let lastAreas: Hole['areas'] | null = null
+let lastGrids: HoleGrids | null = null
+/** The areas' built grids (marking them most recently used), or null when none are kept; `create` makes room. */
+function gridsOf(areas: Hole['areas'], create: boolean): HoleGrids | null {
+  if (areas === lastAreas && lastGrids!.length === areas.length) return lastGrids
+  let g = gridCache.get(areas) ?? null
+  if (g && g.length !== areas.length) g = null
+  if (!g && !create) return null
+  gridCache.delete(areas)
+  if (!g) g = { length: areas.length, bySurface: new Map() }
+  gridCache.set(areas, g)
+  while (gridCache.size > MAX_GRID_HOLES) {
+    const oldest = gridCache.keys().next().value!
+    gridCache.delete(oldest)
+    if (oldest === lastAreas) { lastAreas = null; lastGrids = null }
+  }
+  lastAreas = areas; lastGrids = g
   return g
+}
+
+/** How many areas arrays have built grids kept (for tests). */
+export function cachedGridHoles(): number {
+  return gridCache.size
 }
 
 function slowSurfaceAt(areas: Hole['areas'], p: Vec2): Surface {
@@ -403,12 +430,17 @@ function slowSurfaceAt(areas: Hole['areas'], p: Vec2): Surface {
 
 /** Areas later in the array win; default is rough. */
 export function surfaceAt(hole: Hole, p: Vec2): Surface {
-  const g = gridsOf(hole.areas)
-  if (g.surface === undefined && ++g.surfaceUses >= GRID_AFTER_USES) {
-    const grid = hole.areas.length < 2 ? null : cellGrid(hole.areas.map(a => candidateOf(a.points)), false)
-    g.surface = grid && { grid, areas: hole.areas }
+  let g = gridsOf(hole.areas, false)
+  if (g?.surface === undefined) {
+    const st = stateOf(hole.areas)
+    if (st.surfaceUses < GRID_AFTER_USES) st.surfaceUses++
+    if (st.surfaceUses >= GRID_AFTER_USES) {
+      g = gridsOf(hole.areas, true)!
+      const grid = hole.areas.length < 2 ? null : cellGrid(hole.areas.map(a => candidateOf(a.points)), false)
+      g.surface = grid && { grid, areas: hole.areas }
+    }
   }
-  const s = g.surface
+  const s = g?.surface
   if (s) {
     const grid = s.grid
     const k = gridCell(grid, p.x, p.y)
@@ -428,18 +460,24 @@ export function surfaceAt(hole: Hole, p: Vec2): Surface {
 }
 
 /** A surface's areas (with box and raster) and, once asked about GRID_AFTER_USES times, its `any` grid. */
-function surfaceAreas(hole: Hole, surface: Surface): { polys: Candidate[]; grid?: AnyGrid | null } {
-  const g = gridsOf(hole.areas)
-  let s = g.bySurface.get(surface)
+function surfaceAreas(hole: Hole, surface: Surface): { polys: Candidate[]; grid: AnyGrid | null } {
+  const st = stateOf(hole.areas)
+  let s = st.bySurface.get(surface)
   if (!s) {
     s = { polys: hole.areas.filter(a => a.surface === surface).map(a => candidateOf(a.points)), uses: 0 }
-    g.bySurface.set(surface, s)
+    st.bySurface.set(surface, s)
   }
-  if (s.grid === undefined && ++s.uses >= GRID_AFTER_USES) {
-    const grid = cellGrid(s.polys, true)
-    s.grid = grid && { grid, run: runLengths(grid) }
+  let g = gridsOf(hole.areas, false)
+  let grid = g?.bySurface.get(surface)
+  if (grid === undefined) {
+    if (s.uses < GRID_AFTER_USES) s.uses++
+    if (s.uses < GRID_AFTER_USES) return { polys: s.polys, grid: null }
+    g = gridsOf(hole.areas, true)!
+    const built = cellGrid(s.polys, true)
+    grid = built && { grid: built, run: runLengths(built) }
+    g.bySurface.set(surface, grid)
   }
-  return s
+  return { polys: s.polys, grid }
 }
 
 /**
