@@ -25,6 +25,9 @@ const LAYER: Record<Surface, number> = {
   rough: 1, deep_rough: 1, trees: 1, ob: 1, fairway: 2, tee: 2, green: 4, bunker: 5, water: 5,
 }
 const FRINGE_LAYER = 3
+/** Rules-file OB (area.rule) paints above everything, like it wins in play. */
+const RULE_LAYER = 6
+const layerOf = (a: Area): number => (a.rule ? RULE_LAYER : LAYER[a.surface])
 
 function layerY(layer: number): number {
   return layer * LAYER_GAP
@@ -129,7 +132,7 @@ function surfacePainter(hole: Hole): TerrainPainter {
       if (area.points.length < 3) return
       if (area.surface === 'green') shapes.push({ points: grow(area.points, 2), fill: COLORS.fringe, layer: FRINGE_LAYER, i })
       const fill = area.surface === 'fairway' && stripe ? stripe : paintColor(area.surface)
-      shapes.push({ points: area.points, fill, layer: LAYER[area.surface], i })
+      shapes.push({ points: area.points, fill, layer: layerOf(area), i })
     })
     shapes.sort((a, b) => a.layer - b.layer || a.i - b.i)
     for (const s of shapes) {
@@ -222,7 +225,7 @@ export function buildScene(hole: Hole): { scene: THREE.Scene; ground: (p: Vec2) 
 
   // Flat layers, drawn in layer order so later layers sit on earlier ones.
   const ordered: { area: Area; layer: number }[] = hole.areas
-    .map((area, i) => ({ area, layer: LAYER[area.surface], i }))
+    .map((area, i) => ({ area, layer: layerOf(area), i }))
     .sort((a, b) => a.layer - b.layer || a.i - b.i)
   for (const { area, layer } of terrain ? [] : ordered) {
     if (area.points.length < 3) continue

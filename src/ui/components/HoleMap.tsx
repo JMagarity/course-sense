@@ -130,7 +130,7 @@ export function HoleMap({ hole, ball, aim, onAim, flight, carry, snapshot, sg }:
         </pattern>
       </defs>
       <rect x={vb.minX - 1000} y={vb.minY - 1000} width={vb.w + 2000} height={vb.h + 2000} fill="url(#pat-rough)" />
-      {hole.areas.map((a, i) => (
+      {[...hole.areas.entries()].sort(([, a], [, b]) => +!!a.rule - +!!b.rule).map(([i, a]) => (
         <polygon key={i} points={a.points.map(sv).join(' ')} fill={PATTERN[a.surface] ?? FILL[a.surface]} />
       ))}
       {contours && (contours.minor || contours.major) && (

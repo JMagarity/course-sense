@@ -102,6 +102,6 @@ export function applyRules(holes, rules, ctx) {
     const own = [hole.tee, hole.pin, ...ctx.centrelines[e.hole].map(toLocal)]
     const bad = own.findIndex(p => inside(p, ring))
     if (bad >= 0) throw new Error(`${tag}: hole ${e.hole}'s own ${bad === 0 ? 'tee' : bad === 1 ? 'pin' : 'centre line'} is inside the OB (wrong side, or the line wanders)`)
-    hole.areas.push({ surface: 'ob', points: ring.map(round1) })
+    hole.areas.push({ surface: 'ob', points: ring.map(round1), rule: true })
   }
 }

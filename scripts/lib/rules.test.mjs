@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { midline, obPolygonForSide, applyRules } from './rules.mjs'
+import { sortAreas } from './polygon.mjs'
 import { surfaceAt } from '../../src/engine/geometry'
 
 const north = (x, len = 400) => [{ x, y: 0 }, { x, y: len / 2 }, { x, y: len }]
@@ -101,5 +102,19 @@ describe('importer pars', () => {
   it('are overridden by the command-line argument', () => {
     const p = imp('commonwealth.json', '6=3')
     expect([p[6], p[7], p[11]]).toEqual([3, 4, 5])
+  })
+})
+
+describe('rules OB through the terrain step\'s re-sort', () => {
+  it('stays last, so beyond the line is still ob after course-terrain re-sorts the areas', () => {
+    const h = mkHole(10, 0)
+    h.areas.push({ surface: 'fairway', points: [{ x: -40, y: 50 }, { x: 150, y: 50 }, { x: 150, y: 350 }, { x: -40, y: 350 }] })
+    applyRules([h], { ob: [{ hole: 10, side: 'right', betweenHole: 11 }] }, { toXY: p => p, centrelines: { 10: north(0), 11: north(100) } })
+    h.areas.push({ surface: 'trees', points: [{ x: 80, y: 100 }, { x: 120, y: 100 }, { x: 120, y: 140 }, { x: 80, y: 140 }] })
+    sortAreas(h.areas) // what course-terrain does after swapping in lidar trees
+    expect(h.areas[h.areas.length - 1]).toMatchObject({ surface: 'ob', rule: true })
+    expect(h.areas.filter(a => a.rule)).toHaveLength(1)
+    expect(surfaceAt(h, { x: 100, y: 120 })).toBe('ob')
+    expect(surfaceAt(h, { x: 49.5, y: 200 })).toBe('fairway')
   })
 })

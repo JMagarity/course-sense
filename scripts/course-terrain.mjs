@@ -18,7 +18,7 @@ import { makeProjection, holeFrame, utmZone, toUTM } from './lib/geo.mjs'
 import { readTiff } from './lib/tiff.mjs'
 import { bilinear, closeMask, dilateMask, dropSmallBlobs, traceMask, simplify, fillPolygon } from './lib/raster.mjs'
 import { listLazTiles, downloadOnce, readLazPoints, readLasFileHeader, lasCrs } from './lib/laz.mjs'
-import { ORDER, round1, inside, area, signedArea, clipRect } from './lib/polygon.mjs'
+import { sortAreas, round1, inside, area, signedArea, clipRect } from './lib/polygon.mjs'
 
 const SERVICE = 'https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer'
 const MARGIN_YD = 40
@@ -409,7 +409,7 @@ function replaceTrees(lidar, g) {
     }
     const straddling = hole.areas.filter(a => a.surface === 'trees' && a.points.some(p => inCourse(hole, p)))
     hole.areas = hole.areas.filter(a => !straddling.includes(a)).concat(osmOutside(hole, straddling), add)
-    hole.areas.sort((a, b) => ORDER.indexOf(a.surface) - ORDER.indexOf(b.surface))
+    sortAreas(hole.areas)
   })
 }
 

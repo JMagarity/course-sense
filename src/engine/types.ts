@@ -4,7 +4,8 @@ export type Surface =
   | 'tee' | 'fairway' | 'rough' | 'deep_rough' | 'bunker'
   | 'green' | 'water' | 'ob' | 'trees'
 
-export type Area = { surface: Surface; points: Vec2[] }
+/** `rule`: added from the course's rules file (OB between holes); it is kept last, so it wins over anything mapped beyond its line. */
+export type Area = { surface: Surface; points: Vec2[]; rule?: true }
 
 /**
  * As stored in the course JSON. Node (c, r) sits at origin + (c * cell, r * cell); arrays are row-major (r * cols + c).
