@@ -3,7 +3,10 @@
 //
 //   node scripts/osm-to-course.mjs <map.osm> <out.json> "<Course name>" [pars]
 //
-// pars (optional): pars the map lacks or gets wrong, from the scorecard, e.g. "6=4,7=4".
+// pars (optional): pars the map lacks or gets wrong, from the scorecard, e.g. "6=4,7=4". Wins over rules.json.
+//
+// courses/<slug>/rules.json (slug = the output file's name without .json), when present, supplies pars and
+// out-of-bounds lines between holes (scripts/lib/rules.mjs). Run scripts/course-terrain.mjs after this.
 //
 // Each hole comes from its `golf=hole` line (ref = number, par if tagged): the line's first point is
 // the tee, its last the pin. The hole is turned so the tee-to-pin line points up (+y) with the tee
@@ -12,8 +15,11 @@
 // Only the hole's own green is green; other greens in view become fairway (short grass).
 // Data © OpenStreetMap contributors, ODbL 1.0.
 import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { makeProjection, holeFrame } from './lib/geo.mjs'
 import { ORDER, round1, inside, signedArea, area, clipRect } from './lib/polygon.mjs'
+import { loadRules, applyRules } from './lib/rules.mjs'
 
 const [, , inPath, outPath, name, parArg = ''] = process.argv
 const parOverride = Object.fromEntries(parArg.split(',').filter(Boolean).map(kv => kv.split('=').map(Number)))
@@ -22,6 +28,9 @@ if (!inPath || !outPath || !name) {
   process.exit(1)
 }
 const xml = fs.readFileSync(inPath, 'utf8')
+const slug = path.basename(outPath, '.json')
+const rules = loadRules(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'courses', slug, 'rules.json'))
+const pars = { ...Object.fromEntries(Object.entries(rules.pars ?? {}).map(([k, v]) => [+k, +v])), ...parOverride }
 
 // ---- parse ----
 const tagsOf = body => Object.fromEntries([...body.matchAll(/<tag k="([^"]+)" v="([^"]*)"/g)].map(m => [m[1], m[2]]))
@@ -110,6 +119,7 @@ const centroid = ring => {
 const SIDE = 90, BEHIND = 30, PAST = 40
 const holeLines = [...ways.values()].filter(w => w.tags.golf === 'hole' && /^\d+$/.test(w.tags.ref ?? ''))
 const holes = []
+const centrelines = {} // each hole's mapped line in the course frame (tee, line, green): what rules measure between
 const notes = []
 for (const line of holeLines.sort((a, b) => +a.tags.ref - +b.tags.ref)) {
   const number = +line.tags.ref
@@ -125,6 +135,7 @@ for (const line of holeLines.sort((a, b) => +a.tags.ref - +b.tags.ref)) {
   const th = Math.atan2(pinG.x - teeG.x, pinG.y - teeG.y)
   const local = holeFrame(teeG, th).toLocal
   const pin = local(pinG)
+  centrelines[number] = [teeG, ...pts, pinG]
   const lineL = [{ x: 0, y: 0 }, ...pts.map(local), pin]
   const min = { x: Math.floor(Math.min(...lineL.map(p => p.x)) - SIDE), y: -BEHIND }
   const max = { x: Math.ceil(Math.max(...lineL.map(p => p.x)) + SIDE), y: Math.ceil(Math.max(...lineL.map(p => p.y)) + PAST) }
@@ -152,13 +163,15 @@ for (const line of holeLines.sort((a, b) => +a.tags.ref - +b.tags.ref)) {
   }
   areas.sort((a, b) => ORDER.indexOf(a.surface) - ORDER.indexOf(b.surface))
   const len = Math.hypot(pin.x, pin.y)
-  let par = parOverride[number] ?? +line.tags.par
+  let par = pars[number] ?? +line.tags.par
   if (![3, 4, 5].includes(par)) {
     par = len <= 250 ? 3 : len <= 480 ? 4 : 5
     notes.push(`hole ${number}: par not mapped; ${par} from its ${Math.round(len)} yd`)
   }
   holes.push({ number, par, tee: { x: 0, y: 0 }, pin: round1(pin), features: [], bounds: { min, max }, areas, geo: { tee: round1(teeG), theta: th } })
 }
+
+applyRules(holes, rules, { toXY, centrelines })
 
 const out = { name, source: 'OpenStreetMap', attribution: 'Data © OpenStreetMap contributors, ODbL 1.0', geo: { lat0, lon0 }, holes }
 fs.writeFileSync(outPath, JSON.stringify(out))

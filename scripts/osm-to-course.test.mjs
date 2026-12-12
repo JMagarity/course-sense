@@ -9,18 +9,24 @@ const stripGeo = v => {
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'geo').map(([k, x]) => [k, stripGeo(x)]))
   return v
 }
-const run = () => {
+// The output file's name picks the course's rules file: out.json has none (pars on the command line, as
+// the frozen import was made); commonwealth.json reads courses/commonwealth/rules.json (pars from the file).
+const run = (file = 'out.json', ...pars) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'osm-import-'))
-  const out = path.join(dir, 'out.json')
-  execFileSync('node', ['scripts/osm-to-course.mjs', 'courses/commonwealth/map.osm', out, 'Commonwealth National Golf Club', '6=4,7=4,11=5'], { stdio: 'pipe' })
+  const out = path.join(dir, file)
+  execFileSync('node', ['scripts/osm-to-course.mjs', 'courses/commonwealth/map.osm', out, 'Commonwealth National Golf Club', ...pars], { stdio: 'pipe' })
   return JSON.parse(fs.readFileSync(out, 'utf8'))
 }
 
 describe('osm-to-course importer', () => {
-  const course = run()
+  const course = run('out.json', '6=4,7=4,11=5')
   it('without its geo keys, reproduces the frozen Commonwealth import byte for byte', () => {
     const frozen = fs.readFileSync('scripts/__fixtures__/commonwealth.import.json', 'utf8')
     expect(JSON.stringify(stripGeo(course))).toBe(frozen.trimEnd())
+  })
+  it('with the rules file instead of the command-line pars, gives the same import (rules add no OB yet)', () => {
+    const frozen = fs.readFileSync('scripts/__fixtures__/commonwealth.import.json', 'utf8')
+    expect(JSON.stringify(stripGeo(run('commonwealth.json')))).toBe(frozen.trimEnd())
   })
   it('records the course origin and each hole\'s tee and heading', () => {
     expect(course.geo.lat0).toBeGreaterThan(40)
