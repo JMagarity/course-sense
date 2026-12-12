@@ -151,89 +151,159 @@ function rasterInside(r: Raster, x: number, y: number, poly: Vec2[]): boolean {
   return st === 1 || (st === 2 && rayCastRow(r, x, y, poly))
 }
 
+const STEP = 0.5
+
+type Candidate = { pts: Vec2[]; bb: BBox; raster: Raster }
+
+/** Exact inside test of one polygon (bounding box, then its raster). */
+function candInside(c: Candidate, x: number, y: number): boolean {
+  const bb = c.bb
+  if (x < bb.minX || x > bb.maxX || y < bb.minY || y > bb.maxY) return false
+  return rasterInside(c.raster, x, y, c.pts)
+}
+
+function insideAny(polys: Candidate[], x: number, y: number): boolean {
+  for (const c of polys) if (candInside(c, x, y)) return true
+  return false
+}
+
+function candidateOf(points: Vec2[]): Candidate {
+  return { pts: points, bb: bboxOf(points), raster: rasterOf(points) }
+}
+
 /**
- * Cell grids over a hole's areas, for the hot point tests (surfaceAt, and firstCrossing's samples). A cell
- * holds TEST_EXACTLY when an edge of any area it was built from comes within the cell's circumradius of its
- * centre (as in rasterOf); every other cell is free of edges, so each polygon's ray-cast parity is the same at
- * every point of the cell as at its centre, and the value computed at the centre is exact for the whole cell.
+ * Cell grids over a hole's polygons, for the hot point tests (surfaceAt, and firstCrossing's samples).
+ *
+ * A polygon "touches" a cell when one of its edges comes within the cell's circumradius of the cell's centre
+ * (plus a margin, as in rasterOf). A polygon that does not touch a cell has no edge point in it, so its
+ * ray-cast parity is the same at every point of the cell as at the centre. Per cell the grid keeps:
+ * - top: 1 + the index of the top-most (last) polygon that contains the centre without touching the cell, or 0;
+ * - the polygons above `top` that touch the cell, in order: only these need an exact test there.
+ * Polygons below `top`, and polygons above it that do not touch the cell, cannot change the answer at any
+ * point of the cell, so lookups give exactly the answers of testing every polygon in turn.
+ *
+ * Storage, per cell `code[k]`: below EXACT, the cell needs no test and code is `top`; otherwise code - EXACT
+ * is an offset into `rec`, holding top, the count m, then the m touching polygon indices in ascending order.
+ * The grid has one cell of padding all round the polygons' joint box, so a point in or near any polygon's
+ * box always lands in it, and a point outside the grid is outside every polygon.
  */
 type CellGrid = {
-  x0: number; y0: number; size: number; cols: number; rows: number; cell: Uint8Array
-  /**
-   * Per cell holding 0 (clear) or 1 (solid): its Chebyshev distance in cells to the nearest cell holding
-   * anything else (beyond the grid counts as else), capped at 255; 0 for the others. All cells within
-   * (distance - 1) of it hold the same value.
-   */
-  clear: Uint8Array
-  solid: Uint8Array
+  x0: number; y0: number; size: number; cols: number; rows: number
+  polys: Candidate[]
+  code: Uint32Array
+  rec: Uint32Array
 }
-const TEST_EXACTLY = 255
-const MAX_GRID_CELLS = 200000
+const EXACT = 2 ** 31
+/** Distance (yd) kept from a square's sides when deciding which samples lie in it: far beyond rounding. */
+const MARGIN = 1e-6
+/** Cell side (yd): half the sampling step's scale keeps the band of exact tests around each edge narrow. */
+const GRID_CELL = 0.5
+const MAX_GRID_CELLS = 800000
 
-function cellGrid(polys: Vec2[][], valueAt: (x: number, y: number) => number): CellGrid | null {
+/**
+ * Builds the grid. With `any` (for "inside any of these polygons"), order does not matter: a cell whose
+ * centre lies in a polygon that does not touch it is inside throughout and needs no test.
+ */
+function cellGrid(polys: Candidate[], any: boolean): CellGrid | null {
   if (polys.length === 0) return null
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-  for (const poly of polys) {
-    const b = bboxOf(poly)
-    minX = Math.min(minX, b.minX); minY = Math.min(minY, b.minY); maxX = Math.max(maxX, b.maxX); maxY = Math.max(maxY, b.maxY)
+  for (const { bb } of polys) {
+    minX = Math.min(minX, bb.minX); minY = Math.min(minY, bb.minY); maxX = Math.max(maxX, bb.maxX); maxY = Math.max(maxY, bb.maxY)
   }
   const w = Math.max(maxX - minX, 1e-9), h = Math.max(maxY - minY, 1e-9)
-  const size = Math.max(1, Math.sqrt((w * h) / MAX_GRID_CELLS))
-  const cols = Math.max(1, Math.ceil(w / size)), rows = Math.max(1, Math.ceil(h / size))
-  const cell = new Uint8Array(cols * rows)
+  const size = Math.max(GRID_CELL, Math.sqrt((w * h) / MAX_GRID_CELLS))
+  const x0 = minX - size, y0 = minY - size
+  const cols = Math.ceil(w / size) + 2, rows = Math.ceil(h / size) + 2
+  const n = cols * rows
   const reach = size * Math.SQRT1_2 + 1e-9
-  for (const poly of polys) {
+
+  // Touching polygons per cell, as (cell, polygon) pairs in polygon order, then grouped by cell.
+  const mark = new Int32Array(n)
+  const count = new Uint32Array(n + 1)
+  let pk: number[] = [], pp: number[] = []
+  for (let pi = 0; pi < polys.length; pi++) {
+    const poly = polys[pi].pts
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
       const a = poly[i], b = poly[j]
-      const c0 = Math.max(0, Math.floor((Math.min(a.x, b.x) - minX) / size) - 1)
-      const c1 = Math.min(cols - 1, Math.floor((Math.max(a.x, b.x) - minX) / size) + 1)
-      const r0 = Math.max(0, Math.floor((Math.min(a.y, b.y) - minY) / size) - 1)
-      const r1 = Math.min(rows - 1, Math.floor((Math.max(a.y, b.y) - minY) / size) + 1)
+      const c0 = Math.max(0, Math.floor((Math.min(a.x, b.x) - x0) / size) - 1)
+      const c1 = Math.min(cols - 1, Math.floor((Math.max(a.x, b.x) - x0) / size) + 1)
+      const r0 = Math.max(0, Math.floor((Math.min(a.y, b.y) - y0) / size) - 1)
+      const r1 = Math.min(rows - 1, Math.floor((Math.max(a.y, b.y) - y0) / size) + 1)
       for (let rr = r0; rr <= r1; rr++) {
         for (let cc = c0; cc <= c1; cc++) {
-          if (cell[rr * cols + cc] === TEST_EXACTLY) continue
-          if (segDist(minX + (cc + 0.5) * size, minY + (rr + 0.5) * size, a, b) <= reach) cell[rr * cols + cc] = TEST_EXACTLY
+          const k = rr * cols + cc
+          if (mark[k] === pi + 1) continue
+          if (segDist(x0 + (cc + 0.5) * size, y0 + (rr + 0.5) * size, a, b) <= reach) {
+            mark[k] = pi + 1
+            count[k + 1]++
+            pk.push(k); pp.push(pi)
+          }
         }
       }
     }
   }
-  for (let k = 0; k < cell.length; k++) {
-    if (cell[k] === TEST_EXACTLY) continue
-    const cc = k % cols, rr = (k - cc) / cols
-    cell[k] = valueAt(minX + (cc + 0.5) * size, minY + (rr + 0.5) * size)
+  for (let k = 0; k < n; k++) count[k + 1] += count[k]
+  const start = count
+  const touch = new Uint32Array(pk.length)
+  const fill = start.slice(0, n)
+  for (let q = 0; q < pk.length; q++) touch[fill[pk[q]]++] = pp[q]
+  pk = []; pp = []
+  const touches = (k: number, pi: number) => {
+    for (let q = start[k]; q < start[k + 1]; q++) if (touch[q] === pi) return true
+    return false
   }
-  return { x0: minX, y0: minY, size, cols, rows, cell, clear: runDistance(cell, cols, rows, 0), solid: runDistance(cell, cols, rows, 1) }
-}
 
-/** Chebyshev distance (cells, capped at 255) from each cell holding `value` to the nearest one that does not. */
-function runDistance(cell: Uint8Array, cols: number, rows: number, value: number): Uint8Array {
-  // Two-pass chamfer (8 neighbours) gives the exact Chebyshev distance.
-  const out = new Uint8Array(cols * rows)
-  for (let rr = 0; rr < rows; rr++) for (let cc = 0; cc < cols; cc++) {
-    const k = rr * cols + cc
-    if (cell[k] !== value) continue
-    let d = Math.min(255, cc + 1, cols - cc, rr + 1, rows - rr)
-    if (rr > 0) {
-      d = Math.min(d, out[k - cols] + 1)
-      if (cc > 0) d = Math.min(d, out[k - cols - 1] + 1)
-      if (cc < cols - 1) d = Math.min(d, out[k - cols + 1] + 1)
+  // top, by scanlines through the cell centres: per row, a polygon's ray-cast parity at a centre is odd exactly
+  // where an odd number of its edge crossings (the same expression as rayCast) lie to the right of it.
+  const top = new Uint32Array(n)
+  for (let pi = 0; pi < polys.length; pi++) {
+    const { pts: poly, bb } = polys[pi]
+    const rA = Math.max(0, Math.floor((bb.minY - y0) / size) - 1)
+    const rB = Math.min(rows - 1, Math.floor((bb.maxY - y0) / size) + 1)
+    const xs: number[][] = Array.from({ length: rB - rA + 1 }, () => [])
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j]
+      const ra = Math.max(rA, Math.floor((Math.min(a.y, b.y) - y0) / size) - 1)
+      const rb = Math.min(rB, Math.floor((Math.max(a.y, b.y) - y0) / size) + 1)
+      for (let rr = ra; rr <= rb; rr++) {
+        const py = y0 + (rr + 0.5) * size
+        if (a.y > py !== b.y > py) xs[rr - rA].push(((b.x - a.x) * (py - a.y)) / (b.y - a.y) + a.x)
+      }
     }
-    if (cc > 0) d = Math.min(d, out[k - 1] + 1)
-    out[k] = d
-  }
-  for (let rr = rows - 1; rr >= 0; rr--) for (let cc = cols - 1; cc >= 0; cc--) {
-    const k = rr * cols + cc
-    if (cell[k] !== value) continue
-    let d = out[k]
-    if (rr < rows - 1) {
-      d = Math.min(d, out[k + cols] + 1)
-      if (cc > 0) d = Math.min(d, out[k + cols - 1] + 1)
-      if (cc < cols - 1) d = Math.min(d, out[k + cols + 1] + 1)
+    for (let rr = rA; rr <= rB; rr++) {
+      const row = xs[rr - rA]
+      const m = row.length
+      if (m === 0) continue
+      row.sort((p, q) => p - q)
+      // Centres with exactly j crossings at or left of them have m - j to their right: inside when that is odd.
+      for (let j = 1; j <= m; j++) {
+        if ((m - j) % 2 === 0) continue
+        const lo = row[j - 1], hi = j < m ? row[j] : Infinity
+        let c = Math.max(0, Math.ceil((lo - x0) / size - 0.5))
+        while (c > 0 && x0 + (c - 0.5) * size >= lo) c--
+        while (c < cols && x0 + (c + 0.5) * size < lo) c++
+        for (; c < cols && x0 + (c + 0.5) * size < hi; c++) {
+          const k = rr * cols + c
+          if (start[k + 1] > start[k] && touches(k, pi)) continue
+          top[k] = pi + 1
+        }
+      }
     }
-    if (cc < cols - 1) d = Math.min(d, out[k + 1] + 1)
-    out[k] = d
   }
-  return out
+
+  // Pack: cells with no touching polygon above top (or, for `any`, inside a polygon) need no test.
+  const code = new Uint32Array(n)
+  const rec: number[] = []
+  for (let k = 0; k < n; k++) {
+    const t = top[k]
+    let first = start[k]
+    while (first < start[k + 1] && touch[first] < t) first++ // polygons below top cannot win
+    if (first === start[k + 1] || (any && t > 0)) { code[k] = t; continue }
+    code[k] = EXACT + rec.length
+    rec.push(t, start[k + 1] - first)
+    for (let q = first; q < start[k + 1]; q++) rec.push(touch[q])
+  }
+  return { x0, y0, size, cols, rows, polys, code, rec: Uint32Array.from(rec) }
 }
 
 /** Index of the grid cell holding (x, y), or -1 outside the grid. */
@@ -242,18 +312,75 @@ function gridCell(g: CellGrid, x: number, y: number): number {
   return c >= 0 && r >= 0 && c < g.cols && r < g.rows ? r * g.cols + c : -1
 }
 
-/** The grid's value at (x, y), or TEST_EXACTLY outside it. */
-function gridValue(g: CellGrid, x: number, y: number): number {
+/** Inside any of an `any` grid's polygons: exact. */
+function gridInside(g: CellGrid, x: number, y: number): boolean {
   const k = gridCell(g, x, y)
-  return k < 0 ? TEST_EXACTLY : g.cell[k]
+  if (k < 0) return false
+  const c = g.code[k]
+  if (c < EXACT) return c !== 0
+  return recInside(g, c - EXACT, x, y)
+}
+
+/** The touching polygons of an exact cell of an `any` grid (whose top is 0): is (x, y) inside one? */
+function recInside(g: CellGrid, off: number, x: number, y: number): boolean {
+  const rec = g.rec, end = off + 2 + rec[off + 1]
+  for (let q = off + 2; q < end; q++) if (candInside(g.polys[rec[q]], x, y)) return true
+  return false
+}
+
+/** Per cell of an `any` grid: 0 outside, 1 inside, 2 test exactly. */
+function anyValue(g: CellGrid, k: number): number {
+  const c = g.code[k]
+  return c >= EXACT ? 2 : c !== 0 ? 1 : 0
+}
+
+/**
+ * Per cell of an `any` grid that needs no test: its Chebyshev distance in cells to the nearest cell of another
+ * value (beyond the grid counts as another), capped at 255; 0 for the others. Every cell within (run - 1) of it
+ * has the same value.
+ */
+function runLengths(g: CellGrid): Uint8Array {
+  const { cols, rows } = g
+  const val = new Uint8Array(cols * rows)
+  for (let k = 0; k < val.length; k++) val[k] = anyValue(g, k)
+  const out = new Uint8Array(cols * rows)
+  // Two-pass chamfer (8 neighbours) gives the exact Chebyshev distance; a neighbour of another value is at 1.
+  const near = (v: number, q: number, d: number) => (val[q] === v ? Math.min(d, out[q] + 1) : 1)
+  for (let rr = 0; rr < rows; rr++) for (let cc = 0; cc < cols; cc++) {
+    const k = rr * cols + cc, v = val[k]
+    if (v === 2) continue
+    let d = Math.min(255, cc + 1, cols - cc, rr + 1, rows - rr)
+    if (rr > 0) {
+      d = near(v, k - cols, d)
+      if (cc > 0) d = near(v, k - cols - 1, d)
+      if (cc < cols - 1) d = near(v, k - cols + 1, d)
+    }
+    if (cc > 0) d = near(v, k - 1, d)
+    out[k] = d
+  }
+  for (let rr = rows - 1; rr >= 0; rr--) for (let cc = cols - 1; cc >= 0; cc--) {
+    const k = rr * cols + cc, v = val[k]
+    if (v === 2) continue
+    let d = out[k]
+    if (rr < rows - 1) {
+      d = near(v, k + cols, d)
+      if (cc > 0) d = near(v, k + cols - 1, d)
+      if (cc < cols - 1) d = near(v, k + cols + 1, d)
+    }
+    if (cc < cols - 1) d = near(v, k + 1, d)
+    out[k] = d
+  }
+  return out
 }
 
 // Grids are cached per areas array (course data is static) and rebuilt if the array's length changes.
+type SurfaceGrid = { grid: CellGrid; areas: Hole['areas'] }
+type AnyGrid = { grid: CellGrid; run: Uint8Array }
 type HoleGrids = {
   length: number
-  surface?: { grid: CellGrid | null; surfaces: Surface[] }
+  surface?: SurfaceGrid | null
   surfaceUses: number
-  bySurface: Map<Surface, { grid: CellGrid | null; polys: Candidate[]; uses: number }>
+  bySurface: Map<Surface, { polys: Candidate[]; grid?: AnyGrid | null; uses: number }>
 }
 /** Grids cost a few ms to build: only for areas asked about this often (not one-off hole copies). */
 const GRID_AFTER_USES = 50
@@ -277,52 +404,42 @@ function slowSurfaceAt(areas: Hole['areas'], p: Vec2): Surface {
 /** Areas later in the array win; default is rough. */
 export function surfaceAt(hole: Hole, p: Vec2): Surface {
   const g = gridsOf(hole.areas)
-  if (!g.surface && ++g.surfaceUses >= GRID_AFTER_USES) {
-    const surfaces: Surface[] = ['rough']
-    const grid = hole.areas.length < 2 ? null : cellGrid(hole.areas.map(a => a.points), (x, y) => {
-      const s = slowSurfaceAt(hole.areas, { x, y })
-      let k = surfaces.indexOf(s)
-      if (k < 0) k = surfaces.push(s) - 1
-      return k
-    })
-    g.surface = { grid, surfaces }
+  if (g.surface === undefined && ++g.surfaceUses >= GRID_AFTER_USES) {
+    const grid = hole.areas.length < 2 ? null : cellGrid(hole.areas.map(a => candidateOf(a.points)), false)
+    g.surface = grid && { grid, areas: hole.areas }
   }
-  if (g.surface?.grid) {
-    const v = gridValue(g.surface.grid, p.x, p.y)
-    if (v !== TEST_EXACTLY) return g.surface.surfaces[v]
+  const s = g.surface
+  if (s) {
+    const grid = s.grid
+    const k = gridCell(grid, p.x, p.y)
+    if (k >= 0) {
+      const c = grid.code[k]
+      if (c < EXACT) return c === 0 ? 'rough' : s.areas[c - 1].surface
+      // Touching areas above top, top-down; then top.
+      const off = c - EXACT, rec = grid.rec
+      for (let q = off + 1 + rec[off + 1]; q >= off + 2; q--) {
+        if (candInside(grid.polys[rec[q]], p.x, p.y)) return s.areas[rec[q]].surface
+      }
+      return rec[off] === 0 ? 'rough' : s.areas[rec[off] - 1].surface
+    }
+    return 'rough' // outside the grid: outside every area
   }
   return slowSurfaceAt(hole.areas, p)
 }
 
-/**
- * A surface's areas (in order, with box and raster) and, once they have been asked about GRID_AFTER_USES
- * times, its grid of "inside any of them" (1) or not (0).
- */
-function surfaceAreas(hole: Hole, surface: Surface): { grid: CellGrid | null; polys: Candidate[] } {
+/** A surface's areas (with box and raster) and, once asked about GRID_AFTER_USES times, its `any` grid. */
+function surfaceAreas(hole: Hole, surface: Surface): { polys: Candidate[]; grid?: AnyGrid | null } {
   const g = gridsOf(hole.areas)
   let s = g.bySurface.get(surface)
   if (!s) {
-    const polys = hole.areas.filter(a => a.surface === surface).map(a => ({ pts: a.points, bb: bboxOf(a.points), raster: rasterOf(a.points) }))
-    s = { polys, grid: null, uses: 0 }
+    s = { polys: hole.areas.filter(a => a.surface === surface).map(a => candidateOf(a.points)), uses: 0 }
     g.bySurface.set(surface, s)
   }
-  if (++s.uses === GRID_AFTER_USES && s.polys.length) {
-    const pts = s.polys.map(c => c.pts)
-    s.grid = cellGrid(pts, (x, y) => (pts.some(p => pointInPolygon({ x, y }, p)) ? 1 : 0))
+  if (s.grid === undefined && ++s.uses >= GRID_AFTER_USES) {
+    const grid = cellGrid(s.polys, true)
+    s.grid = grid && { grid, run: runLengths(grid) }
   }
   return s
-}
-
-const STEP = 0.5
-
-type Candidate = { pts: Vec2[]; bb: BBox; raster: Raster }
-
-function insideAny(polys: Candidate[], x: number, y: number): boolean {
-  for (const { pts, bb, raster } of polys) {
-    if (x < bb.minX || x > bb.maxX || y < bb.minY || y > bb.maxY) continue
-    if (rasterInside(raster, x, y, pts)) return true
-  }
-  return false
 }
 
 /**
@@ -346,18 +463,18 @@ function crossing(
   surface: Surface,
   stopDepth: number,
 ): { point: Vec2; depth: number } | null {
+  const s = surfaceAreas(hole, surface)
+  return s.grid ? gridCrossing(s.grid, a, b, stopDepth) : plainCrossing(s.polys, a, b, stopDepth)
+}
+
+/** crossing by testing the polygons themselves (before a grid is built). */
+function plainCrossing(all: Candidate[], a: Vec2, b: Vec2, stopDepth: number): { point: Vec2; depth: number } | null {
   // Only areas of `surface` whose bounding box meets the segment's can contain a sample
   // point (the margin covers rounding in the interpolation), so skipping the rest is exact.
   const EPS = 1e-6
   const sMinX = Math.min(a.x, b.x) - EPS, sMaxX = Math.max(a.x, b.x) + EPS
   const sMinY = Math.min(a.y, b.y) - EPS, sMaxY = Math.max(a.y, b.y) + EPS
-  const { grid, polys: all } = surfaceAreas(hole, surface)
-  const polys: Candidate[] = []
-  for (const c of all) {
-    const bb = c.bb
-    if (bb.maxX < sMinX || bb.minX > sMaxX || bb.maxY < sMinY || bb.minY > sMaxY) continue
-    polys.push(c)
-  }
+  const polys = all.filter(({ bb }) => !(bb.maxX < sMinX || bb.minX > sMaxX || bb.maxY < sMinY || bb.minY > sMaxY))
   if (polys.length === 0) return null
   const len = dist(a, b)
   const n = Math.max(1, Math.ceil(len / STEP))
@@ -369,24 +486,9 @@ function crossing(
   // clipping, widened by one sample each side). Samples outside every range are outside every
   // area and add no depth, so jumping over them gives exactly the result of testing each one.
   const ranges: [number, number][] = []
-  // Per candidate, the same range (or [1, 0] when the segment misses its box): the sample loop below only
-  // tests candidates whose range holds the sample, which is exact for the same reason.
-  const lo = new Int32Array(polys.length).fill(1), hi = new Int32Array(polys.length)
-  for (let pi = 0; pi < polys.length; pi++) {
-    const { bb } = polys[pi]
-    let t0 = 0, t1 = 1
-    const clip = (p0: number, d: number, lo: number, hi: number) => {
-      if (d === 0) { if (p0 < lo - EPS || p0 > hi + EPS) { t0 = 1; t1 = 0 } return }
-      let u0 = (lo - EPS - p0) / d, u1 = (hi + EPS - p0) / d
-      if (u0 > u1) [u0, u1] = [u1, u0]
-      t0 = Math.max(t0, u0); t1 = Math.min(t1, u1)
-    }
-    clip(a.x, b.x - a.x, bb.minX, bb.maxX)
-    clip(a.y, b.y - a.y, bb.minY, bb.maxY)
-    if (t0 > t1) continue
-    const range: [number, number] = [Math.max(0, Math.floor(t0 * n) - 1), Math.min(n, Math.ceil(t1 * n) + 1)]
-    ranges.push(range)
-    lo[pi] = range[0]; hi[pi] = range[1]
+  for (const { bb } of polys) {
+    const r = sampleRange(a, b, n, bb.minX - EPS, bb.minY - EPS, bb.maxX + EPS, bb.maxY + EPS)
+    if (r) ranges.push(r)
   }
   if (ranges.length === 0) return null
   ranges.sort((r, q) => r[0] - q[0])
@@ -399,52 +501,91 @@ function crossing(
     if (ri === ranges.length) break
     if (i < ranges[ri][0]) i = ranges[ri][0]
     const t = i / n
-    // insideAt(t), inlined: the same point, tested against the candidates whose range holds i.
-    const x = a.x + dx * t, y = a.y + dy * t
-    // Inside any area of the surface: the grid's answer where its cell holds no edge (a point inside an area
-    // lies in that area's box, so it is a candidate: "any area" and "any candidate" agree); else test exactly.
-    const cellK = grid ? gridCell(grid, x, y) : -1
-    const v = cellK < 0 ? TEST_EXACTLY : grid!.cell[cellK]
-    let inside = v === 1
-    if (v === TEST_EXACTLY) for (let pi = 0; pi < polys.length; pi++) {
-      if (i < lo[pi] || i > hi[pi]) continue
-      const { bb, raster, pts } = polys[pi]
-      if (x < bb.minX || x > bb.maxX || y < bb.minY || y > bb.maxY) continue
-      if (rasterInside(raster, x, y, pts)) { inside = true; break }
-    }
-    if (inside && !entry) {
-      if (i === 0) entry = at(0)
-      else {
-        // refine entry by bisecting between the previous (outside) sample and this one
-        let lo = (i - 1) / n
-        let hi = t
-        for (let k = 0; k < 20; k++) {
-          const mid = (lo + hi) / 2
-          if (insideAt(mid)) hi = mid
-          else lo = mid
-        }
-        entry = at(hi)
-      }
-    }
+    const inside = insideAt(t)
+    if (inside && !entry) entry = i === 0 ? at(0) : at(bisectEntry((i - 1) / n, t, insideAt))
     if (i > 0) depth += (step * ((inside ? 1 : 0) + (prevInside ? 1 : 0))) / 2
     prevInside = inside
     if (depth > stopDepth) break
-    // In a clear cell (see CellGrid): every point within (clear - 1) cells is in a cell holding 0, outside
-    // every area. The samples that close, less a whole sample for rounding, are outside too and would each
-    // add exactly 0 depth: skip them.
-    if (v === 0) {
-      const skip = Math.floor(((grid!.clear[cellK] - 1) * grid!.size) / step) - 1
-      if (skip > 0) i += skip
-    } else if (v === 1) {
-      // Solid cell, the mirror case: the samples that close are inside, each adding a full step of depth.
-      // Add them one at a time, exactly as testing each would, and stop where the loop would.
-      const run = Math.min(n - i, Math.floor(((grid!.solid[cellK] - 1) * grid!.size) / step) - 1)
-      const full = (step * (1 + 1)) / 2
-      let k = 0
-      for (; k < run && !(depth > stopDepth); k++) depth += full
-      i += k
-      if (depth > stopDepth) break
-    }
+  }
+  return entry ? { point: entry, depth } : null
+}
+
+/** Refines an entry by bisecting between an outside sample (lo) and an inside one (hi). */
+function bisectEntry(lo: number, hi: number, insideAt: (t: number) => boolean): number {
+  for (let k = 0; k < 20; k++) {
+    const mid = (lo + hi) / 2
+    if (insideAt(mid)) hi = mid
+    else lo = mid
+  }
+  return hi
+}
+
+/** Sample indices [first, last] whose points can lie in the box (slab clipping, widened a sample), or null. */
+function sampleRange(a: Vec2, b: Vec2, n: number, minX: number, minY: number, maxX: number, maxY: number): [number, number] | null {
+  let t0 = 0, t1 = 1
+  const clip = (p0: number, d: number, lo: number, hi: number) => {
+    if (d === 0) { if (p0 < lo || p0 > hi) { t0 = 1; t1 = 0 } return }
+    let u0 = (lo - p0) / d, u1 = (hi - p0) / d
+    if (u0 > u1) [u0, u1] = [u1, u0]
+    t0 = Math.max(t0, u0); t1 = Math.min(t1, u1)
+  }
+  clip(a.x, b.x - a.x, minX, maxX)
+  clip(a.y, b.y - a.y, minY, maxY)
+  if (t0 > t1) return null
+  return [Math.max(0, Math.floor(t0 * n) - 1), Math.min(n, Math.ceil(t1 * n) + 1)]
+}
+
+/**
+ * crossing through an `any` grid: the same samples, each answered exactly by the grid (samples outside the grid
+ * are outside every area and add no depth), so the same entry and depth as plainCrossing.
+ */
+function gridCrossing(G: AnyGrid, a: Vec2, b: Vec2, stopDepth: number): { point: Vec2; depth: number } | null {
+  const g = G.grid
+  const { x0, y0, size, cols, rows, code } = g
+  const run = G.run
+  const len = dist(a, b)
+  const n = Math.max(1, Math.ceil(len / STEP))
+  const range = sampleRange(a, b, n, x0, y0, x0 + cols * size, y0 + rows * size)
+  if (!range) return null
+  const last = range[1]
+  const step = len / n
+  const ax = a.x, ay = a.y
+  const dx = b.x - ax, dy = b.y - ay
+  const at = (t: number): Vec2 => ({ x: ax + dx * t, y: ay + dy * t })
+  const insideAt = (t: number): boolean => gridInside(g, ax + dx * t, ay + dy * t)
+  const full = (step * (1 + 1)) / 2
+  let prevInside = false
+  let entry: Vec2 | null = null
+  let depth = 0
+  for (let i = range[0]; i <= last; i++) {
+    const t = i / n
+    const x = ax + dx * t, y = ay + dy * t
+    // gridCell, inlined.
+    const cc = Math.floor((x - x0) / size), rr = Math.floor((y - y0) / size)
+    const ok = cc >= 0 && rr >= 0 && cc < cols && rr < rows
+    const k = ok ? rr * cols + cc : -1
+    const c = ok ? code[k] : 0
+    const inside = c >= EXACT ? recInside(g, c - EXACT, x, y) : c !== 0
+    if (inside && !entry) entry = i === 0 ? at(0) : at(bisectEntry((i - 1) / n, t, insideAt))
+    if (i > 0) depth += (step * ((inside ? 1 : 0) + (prevInside ? 1 : 0))) / 2
+    prevInside = inside
+    if (depth > stopDepth) break
+    if (!ok || c >= EXACT) continue
+    // A cell needing no test: every cell within (run - 1) of it needs none and has the same value, so every
+    // point of that square of cells does. The samples ahead whose points stay in the square (found by clipping
+    // the segment to it, shrunk by a margin far beyond rounding) are the same: outside ones add exactly 0 depth
+    // (skip them); inside ones add a full step each (add them one at a time, as testing each would, stopping
+    // where it would).
+    const r = run[k] - 1
+    const tx = dx > 0 ? (x0 + (cc + r + 1) * size - MARGIN - ax) / dx : dx < 0 ? (x0 + (cc - r) * size + MARGIN - ax) / dx : Infinity
+    const ty = dy > 0 ? (y0 + (rr + r + 1) * size - MARGIN - ay) / dy : dy < 0 ? (y0 + (rr - r) * size + MARGIN - ay) / dy : Infinity
+    const span = Math.min(last, Math.floor(Math.min(tx, ty) * n)) - i
+    if (span <= 0) continue
+    if (c === 0) { i += span; continue }
+    let q = 0
+    for (; q < span && !(depth > stopDepth); q++) depth += full
+    i += q
+    if (depth > stopDepth) break
   }
   return entry ? { point: entry, depth } : null
 }

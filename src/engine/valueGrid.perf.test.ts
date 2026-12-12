@@ -27,7 +27,8 @@ describe('performance', () => {
       expect(ms).toBeLessThan(4000)
     })
   }
-  // Commonwealth holes 7 and 10 are hilly: terrain carry and slope roll are all in the hot path.
+  // Commonwealth holes 7 and 10 are hilly: terrain carry and slope roll are all in the hot path. Hole 11 has
+  // the most lidar tree stands in play, so tree crossings dominate.
   let commonwealth: Course
   beforeAll(async () => {
     // No node typings in this project: import fs through a variable so tsc stays quiet.
@@ -37,7 +38,7 @@ describe('performance', () => {
     const bin = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer
     commonwealth = attachTerrain(loadCourse('Commonwealth National Golf Club'), bin)
   })
-  for (const number of [7, 10]) {
+  for (const number of [7, 10, 11]) {
     it(`builds Commonwealth hole ${number} (terrain) for an 18 handicap in under 4 s`, () => {
       const hole = commonwealth.holes[number - 1]
       expect(hole.terrain).toBeDefined()
