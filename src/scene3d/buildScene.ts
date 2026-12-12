@@ -5,8 +5,14 @@ import type { Area, Hole, Surface, Vec2 } from '../engine/types'
 import { COLORS, FLAG_H, FOG, HEMI_INTENSITY, LAYER_GAP, STAKE_SPACING, SUN_INTENSITY, YARDS_PER_TREE_AREA } from './style'
 import { buildTerrainMesh, lowestEdge, meshHeightAt, meshStride, type TerrainPainter } from './terrainMesh'
 
-/** Canopy height (yards) at which a tree is drawn at its modelled size (scale 1). */
-const TREE_SCALE_YDS = 8
+/** Tree model: trunk 4 yd tall from the ground, cone 11 yd tall starting 3.5 yd up (both at scale 1). */
+const TRUNK_H = 4, CONE_H = 11, CONE_BASE = 3.5
+export const TREE_MODEL_HEIGHT_YD = CONE_BASE + CONE_H
+
+/** Tree scale for a lidar canopy height in yards. */
+export function treeScale(canopyYd: number): number {
+  return Math.min(2.2, Math.max(0.3, canopyYd / TREE_MODEL_HEIGHT_YD))
+}
 
 /** Seeded random in (0,1), the same generator the look reference used. */
 export function rng(seed: number): () => number {
@@ -244,14 +250,14 @@ export function buildScene(hole: Hole): { scene: THREE.Scene; ground: (p: Vec2) 
       if (!pointInPolygon(p, a.points)) continue
       const rs = 0.8 + rand() * 0.5
       // lidar canopy sizes the tree (random size only where the hole has no canopy data)
-      const s = hole.terrain?.canopy ? Math.min(2.2, Math.max(0.6, canopyAt(hole, p) / TREE_SCALE_YDS)) : rs
+      const s = hole.terrain?.canopy ? treeScale(canopyAt(hole, p)) : rs
       spots.push({ x: p.x, y: p.y, s, c: Math.floor(rand() * COLORS.trees.length) })
       got++
     }
   }
   if (spots.length) {
-    const trunkG = track(new THREE.CylinderGeometry(0.5, 0.7, 4, 5))
-    const coneG = track(new THREE.ConeGeometry(3.8, 11, 6))
+    const trunkG = track(new THREE.CylinderGeometry(0.5, 0.7, TRUNK_H, 5))
+    const coneG = track(new THREE.ConeGeometry(3.8, CONE_H, 6))
     const trunkM = track(new THREE.MeshStandardMaterial({ color: COLORS.trunk, roughness: 0.9, flatShading: true }))
     const coneM = track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, flatShading: true }))
     const trunks = new THREE.InstancedMesh(trunkG, trunkM, spots.length)
@@ -266,7 +272,7 @@ export function buildScene(hole: Hole): { scene: THREE.Scene; ground: (p: Vec2) 
       o.position.set(t.x, gy + 2 * t.s, -t.y)
       o.updateMatrix()
       trunks.setMatrixAt(i, o.matrix)
-      o.position.set(t.x, gy + (3.5 + 5.5) * t.s, -t.y)
+      o.position.set(t.x, gy + (CONE_BASE + CONE_H / 2) * t.s, -t.y)
       o.updateMatrix()
       cones.setMatrixAt(i, o.matrix)
       cones.setColorAt(i, col.set(COLORS.trees[t.c]))

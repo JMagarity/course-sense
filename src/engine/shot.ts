@@ -170,7 +170,7 @@ export function allowedSwings(ctx: SimContext, from: BallState, club: ClubId): S
 
 /**
  * Whether the ball flies over the stand it enters at `entry`: from there every CLEARANCE_STEP yd along the flight
- * while still inside trees (and at the landing point), its height above the ground (the arc's ground rising
+ * to the landing, at every sample inside trees (gaps are skipped; the landing point counts), its height above the ground (the arc's ground rising
  * linearly from the start to the landing height) must exceed the canopy there plus TREE_CLEARANCE.
  */
 function clearsTrees(hole: Hole, start: Vec2, landing: Vec2, entry: Vec2, flight: number, shot: ShotInput): boolean {
@@ -184,10 +184,11 @@ function clearsTrees(hole: Hole, start: Vec2, landing: Vec2, entry: Vec2, flight
     const last = d >= flight
     const dd = last ? flight : d
     const p = last ? landing : { x: start.x + ux * dd, y: start.y + uy * dd }
-    if (dd > d0 && surfaceAt(hole, p) !== 'trees') return true
-    const u = dd / flight
-    const above = arcHeight(g0, gL, apex, u) - (g0 + (gL - g0) * u)
-    if (above <= canopyAt(hole, p) + TREE_CLEARANCE) return false
+    if (dd === d0 || surfaceAt(hole, p) === 'trees') {
+      const u = dd / flight
+      const above = arcHeight(g0, gL, apex, u) - (g0 + (gL - g0) * u)
+      if (above <= canopyAt(hole, p) + TREE_CLEARANCE) return false
+    }
     if (last) return true
   }
 }
@@ -316,10 +317,9 @@ export function simulateShot(ctx: SimContext, from: BallState, shot: ShotInput, 
     const crossing = firstCrossing(hole, project(from.pos, angle, treeStart), carryPoint, 'trees')
     if (crossing) {
       // Each yard of canopy is another chance to clip a branch: a deep stand is not a single row.
-      const pHit = hole.terrain?.canopy && clearsTrees(hole, from.pos, carryPoint, crossing.point, flight, shot)
-        ? 0
-        : Math.min(TREE_HIT_CAP, TREE_HIT_MULT[launch] * (1 - Math.exp(-crossing.depth / TREE_DEPTH_SCALE)))
-      if (rng.next() < pHit) {
+      const pHit = Math.min(TREE_HIT_CAP, TREE_HIT_MULT[launch] * (1 - Math.exp(-crossing.depth / TREE_DEPTH_SCALE)))
+      // the roll comes first; low canopy is only checked when it would otherwise hit
+      if (rng.next() < pHit && !(hole.terrain?.canopy && clearsTrees(hole, from.pos, carryPoint, crossing.point, flight, shot))) {
         events.push('trees')
         intendedCarry = carryPoint
         const along = Math.min(dist(from.pos, carryPoint), dist(from.pos, crossing.point) + 10 * rng.next())

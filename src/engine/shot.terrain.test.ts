@@ -177,6 +177,15 @@ describe("clearing low trees", () => {
     expect(treeHits(withCanopy(hole, () => 25 * YD_PER_M), shot)).toBe(bare)
   })
 
+  it("clearing a low stand does not clear a tall one further on", () => {
+    const two: Hole = { ...stand(130, 135), areas: [...stand(130, 135).areas, { surface: "trees", points: [{ x: -60, y: 250 }, { x: 60, y: 250 }, { x: 60, y: 290 }, { x: -60, y: 290 }] }] }
+    const shot: ShotInput = { club: "D", swing: "full", aim: { x: 0, y: 340 } }
+    const canopy = (_x: number, y: number) => (y < 200 ? 6 : 25) * YD_PER_M
+    const bare = treeHits(withFlat(two), shot)
+    expect(bare).toBeGreaterThan(0)
+    expect(treeHits(withCanopy(two, canopy), shot)).toBe(bare)
+  })
+
   it("the draw sequence with canopy data is the bare one up to a missed tree roll", () => {
     const log = (hole: Hole, shot: ShotInput, seed: number): string[] & { hit?: boolean; flies?: number } => {
       const out: string[] = []
