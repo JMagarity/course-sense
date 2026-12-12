@@ -50,16 +50,29 @@ describe('applyRules', () => {
     expect(surfaceAt(h, { x: 49.5, y: 200 })).not.toBe('ob')
     expect(surfaceAt(h, { x: 0, y: 200 })).not.toBe('ob')
     expect(h.areas.filter(a => a.surface === 'ob')).toHaveLength(2)
+    expect(h.areas[h.areas.length - 1].surface).toBe('ob') // last, so it wins
     for (const a of h.areas.filter(a => a.surface === 'ob')) {
       expect(a.points.some(p => p.x === bounds.min.x || p.x === bounds.max.x || p.y === bounds.min.y || p.y === bounds.max.y)).toBe(true)
     }
   })
+  it('beats a neighbouring hole\'s fairway on the OB side, and leaves the hole\'s own surface inside', () => {
+    const h = mkHole(10, 0)
+    h.areas.push({ surface: 'fairway', points: [{ x: -40, y: 50 }, { x: 150, y: 50 }, { x: 150, y: 350 }, { x: -40, y: 350 }] })
+    applyRules([h], { ob: [{ hole: 10, side: 'right', betweenHole: 11 }] }, ctx)
+    expect(surfaceAt(h, { x: 50.5, y: 200 })).toBe('ob')
+    expect(surfaceAt(h, { x: 100, y: 200 })).toBe('ob')
+    expect(surfaceAt(h, { x: 49.5, y: 200 })).toBe('fairway')
+  })
+  it('refuses an OB that swallows the hole\'s own tee, pin or centre line', () => {
+    const h = mkHole(10, 0)
+    expect(() => applyRules([h], { ob: [{ hole: 10, side: 'left', betweenHole: 11 }] }, ctx)).toThrow(/tee.*inside the OB/) // x<50 is OB and the tee is at x=0
+  })
   it('a lat/lon line works, whichever way it is listed', () => {
     for (const line of [[[0, 60], [400, 60]], [[400, 60], [0, 60]]]) {
       const h = mkHole(10, 0)
-      applyRules([h], { ob: [{ hole: 10, side: 'left', line }] }, ctx)
-      expect(surfaceAt(h, { x: 59, y: 100 })).toBe('ob')
-      expect(surfaceAt(h, { x: 61, y: 100 })).toBe('rough')
+      applyRules([h], { ob: [{ hole: 10, side: 'right', line }] }, ctx)
+      expect(surfaceAt(h, { x: 61, y: 100 })).toBe('ob')
+      expect(surfaceAt(h, { x: 59, y: 100 })).toBe('rough')
     }
   })
   it('only the named hole changes, and a bad entry says why', () => {

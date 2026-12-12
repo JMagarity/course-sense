@@ -3,7 +3,7 @@
 // design, section 11). Plain ESM, no dependencies; points are {x, y} in yards.
 import fs from 'node:fs'
 import { holeFrame } from './geo.mjs'
-import { ORDER, round1, clipRect } from './polygon.mjs'
+import { round1, clipRect, inside } from './polygon.mjs'
 
 const SAMPLE_YD = 10
 
@@ -73,7 +73,9 @@ export function obPolygonForSide(bounds, line, side) {
  * Applies the rules' OB entries to holes already built by the importer (areas sorted, local frames).
  *   ctx.toXY(latLon) -> course-frame {x, y}
  *   ctx.centrelines[number] -> the hole's centre line in the course frame (tee, mapped line, green)
- * Each entry adds one `ob` area to the named hole only; the hole's areas are re-sorted so it stays in the OB layer.
+ * Each entry adds one `ob` area to the named hole only, LAST in its areas (later areas win in surfaceAt and draw on top),
+ * so the stakes beat anything mapped beyond the line, e.g. a neighbouring hole's fairway or trees.
+ * Throws when the hole's own tee, pin or centre line falls inside the OB it just made (wrong side, or a midline that wanders).
  */
 export function applyRules(holes, rules, ctx) {
   const byNumber = new Map(holes.map(h => [h.number, h]))
@@ -97,7 +99,9 @@ export function applyRules(holes, rules, ctx) {
     if (line[line.length - 1].y < line[0].y) line = line.reverse() // walk it tee to pin
     const ring = obPolygonForSide(hole.bounds, line, e.side)
     if (ring.length < 3) throw new Error(`${tag}: the line leaves no OB inside hole ${e.hole}'s bounds`)
+    const own = [hole.tee, hole.pin, ...ctx.centrelines[e.hole].map(toLocal)]
+    const bad = own.findIndex(p => inside(p, ring))
+    if (bad >= 0) throw new Error(`${tag}: hole ${e.hole}'s own ${bad === 0 ? 'tee' : bad === 1 ? 'pin' : 'centre line'} is inside the OB (wrong side, or the line wanders)`)
     hole.areas.push({ surface: 'ob', points: ring.map(round1) })
-    hole.areas.sort((a, b) => ORDER.indexOf(a.surface) - ORDER.indexOf(b.surface))
   }
 }
