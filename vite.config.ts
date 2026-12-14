@@ -3,12 +3,15 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { BRAND } from './src/ui/brand'
 import { MAX_PRECACHE_BYTES } from './src/course/precacheLimit'
+import { gridCacheVersion } from './scripts/grid-cache-version.mjs'
 
 // Same values as --accent and --paper in src/ui/theme.css.
 const ACCENT = '#1d4d36'
 const PAPER = '#f6f1e6'
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  // Saved value grids are dropped whenever the engine code or the course files change.
+  define: { __GRID_CACHE_VERSION__: JSON.stringify(gridCacheVersion(command === 'serve')) },
   plugins: [
     react(),
     VitePWA({
@@ -39,4 +42,4 @@ export default defineConfig({
       },
     }),
   ],
-})
+}))

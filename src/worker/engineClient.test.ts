@@ -6,10 +6,13 @@ vi.setConfig({ testTimeout: 30_000 })
 import * as valueGrid from '../engine/valueGrid'
 vi.mock('../engine/valueGrid', async orig => {
   const m = await orig<typeof import('../engine/valueGrid')>()
-  return { ...m, buildValueGrid: vi.fn(m.buildValueGrid) }
+  return { ...m, buildValueGrid: vi.fn(m.buildValueGrid), buildValueGridSteps: vi.fn(m.buildValueGridSteps) }
 })
 import { EngineClient } from './engineClient'
-import { handleMessage } from './engine.worker'
+import { backgroundIdle, handleMessage, useGridStore } from './engine.worker'
+import { memoryGridStore, type GridStore } from './gridStore'
+import { GRID_SEED } from '../engine/calibration'
+import { buildBag } from '../engine/player'
 import type { WorkerOut } from './messages'
 import { openFairwayHole, OPEN_FAIRWAY_BALL } from '../course/fixtures'
 import type { PlayerProfile } from '../engine/player'
@@ -97,36 +100,126 @@ describe('EngineClient with an in-process worker', () => {
     await expect(client.loadHole(5)).rejects.toThrow()
   })
 
-  it('starts the next hole prebuild only after the first hit of a hole is answered, then reuses the grid', () => {
-    vi.useFakeTimers()
+  it('builds the next hole in the background without holding up a shot, then serves it bit-identical', async () => {
+    useGridStore(null, null)
     const build = vi.mocked(valueGrid.buildValueGrid)
+    const steps = vi.mocked(valueGrid.buildValueGridSteps)
+    const hole2 = { ...openFairwayHole, number: 2 }
+    const two: Course = { name: 'Two', holes: [openFairwayHole, hole2] }
+    const posts: WorkerOut[] = []
+    const post = (m: WorkerOut) => { posts.push(m) }
+    await handleMessage({ type: 'init', reqId: 1, course: two, profile, seed: 3, wind: false }, post)
+    build.mockClear(); steps.mockClear()
+    await handleMessage({ type: 'loadHole', reqId: 2, holeIndex: 0 }, post)
+    expect(posts.map(p => p.type)).toEqual(['ready', 'holeReady'])
+    expect(build).toHaveBeenCalledTimes(1)
+    let built = false
+    void backgroundIdle().then(() => { built = true })
+    // The next hole is under way; a shot asked for now is answered before it finishes.
+    const t0 = performance.now()
+    await handleMessage({ type: 'hit', reqId: 3, ball: OPEN_FAIRWAY_BALL, shot, stroke: 0 }, post)
+    const waited = performance.now() - t0
+    expect(posts[posts.length - 1].type).toBe('hitResult')
+    expect(steps).toHaveBeenCalledTimes(1)
+    expect(built).toBe(false)
+    expect(waited).toBeLessThan(500)
+    await backgroundIdle()
+    expect(built).toBe(true)
+    // Loading the next hole builds nothing, and its grid is the one a plain build gives.
+    await handleMessage({ type: 'loadHole', reqId: 4, holeIndex: 1 }, post)
+    const ready = posts[posts.length - 1]
+    if (ready.type !== 'holeReady') throw new Error(ready.type)
+    expect(build).toHaveBeenCalledTimes(1)
+    const direct = valueGrid.buildValueGrid({ hole: hole2, bag: buildBag(profile), pressure: 1, wind: { x: 0, y: 0 } }, { seed: GRID_SEED + 2 })
+    expect(ready.grid.values).toEqual(direct.values)
+    expect(ready.grid.surfaces).toEqual(direct.surfaces)
+  })
+
+  it('loading a hole whose background build is half done finishes that build instead of starting over', async () => {
+    useGridStore(null, null)
+    const build = vi.mocked(valueGrid.buildValueGrid)
+    const steps = vi.mocked(valueGrid.buildValueGridSteps)
     const two: Course = { name: 'Two', holes: [openFairwayHole, { ...openFairwayHole, number: 2 }] }
     const posts: WorkerOut[] = []
-    const builtAtPost: number[] = []
-    const post = (m: WorkerOut) => { posts.push(m); builtAtPost.push(build.mock.calls.length) }
-    build.mockClear()
-    handleMessage({ type: 'init', reqId: 1, course: two, profile, seed: 3, wind: false }, post)
-    handleMessage({ type: 'loadHole', reqId: 2, holeIndex: 0 }, post)
-    expect(posts.map(p => p.type)).toEqual(['ready', 'holeReady'])
-    // Nothing is prebuilt while the player is on the tee, however long we wait.
-    vi.runAllTimers()
-    expect(build).toHaveBeenCalledTimes(1)
-    // The first hit is answered with only the current hole's grid built...
-    handleMessage({ type: 'hit', reqId: 3, ball: OPEN_FAIRWAY_BALL, shot, stroke: 0 }, post)
-    expect(posts[posts.length - 1].type).toBe('hitResult')
-    expect(builtAtPost[builtAtPost.length - 1]).toBe(1)
-    expect(build).toHaveBeenCalledTimes(1)
-    // ...and only then is the next hole's grid built.
-    vi.runAllTimers()
-    expect(build).toHaveBeenCalledTimes(2)
-    // A second hit does not trigger another prebuild, and loading the next hole reuses the grid.
-    handleMessage({ type: 'hit', reqId: 4, ball: OPEN_FAIRWAY_BALL, shot, stroke: 1 }, post)
-    vi.runAllTimers()
-    handleMessage({ type: 'loadHole', reqId: 5, holeIndex: 1 }, post)
+    const post = (m: WorkerOut) => { posts.push(m) }
+    await handleMessage({ type: 'init', reqId: 1, course: two, profile, seed: 3, wind: false }, post)
+    await handleMessage({ type: 'loadHole', reqId: 2, holeIndex: 0 }, post)
+    await new Promise(r => setTimeout(r, 50)) // a few slices in
+    expect(steps).toHaveBeenCalled()
+    build.mockClear(); steps.mockClear()
+    await handleMessage({ type: 'loadHole', reqId: 3, holeIndex: 1 }, post)
     expect(posts[posts.length - 1]).toMatchObject({ type: 'holeReady', holeIndex: 1 })
-    expect(build).toHaveBeenCalledTimes(2)
+    expect(build).not.toHaveBeenCalled()
+    expect(steps).not.toHaveBeenCalled() // the one started before the mockClear was finished
+    await backgroundIdle()
   })
 })
+
+describe('saved grids', () => {
+  const one: Course = { name: 'One', holes: [openFairwayHole] }
+  const gridOf = (posts: WorkerOut[]) => {
+    const m = posts[posts.length - 1]
+    if (m.type !== 'holeReady') throw new Error(m.type)
+    return m.grid
+  }
+  const round = async (p: PlayerProfile, seed: number, wind: boolean) => {
+    const posts: WorkerOut[] = []
+    const post = (m: WorkerOut) => { posts.push(m) }
+    await handleMessage({ type: 'init', reqId: 1, course: one, profile: p, seed, wind }, post)
+    await handleMessage({ type: 'loadHole', reqId: 2, holeIndex: 0 }, post)
+    await backgroundIdle()
+    return gridOf(posts)
+  }
+
+  it('a later round with the same bag and no wind loads the saved grid; another bag, wind or version builds', async () => {
+    const store = memoryGridStore()
+    useGridStore(store, 'v1')
+    const build = vi.mocked(valueGrid.buildValueGrid)
+    build.mockClear()
+    const first = await round(profile, 1, false)
+    expect(build).toHaveBeenCalledTimes(1)
+    expect(store.size()).toBe(1)
+    const again = await round(profile, 2, false) // another round seed: same calm grid
+    expect(build).toHaveBeenCalledTimes(1)
+    expect(again.values).toEqual(first.values)
+    expect(again.surfaces).toEqual(first.surfaces)
+    await round({ ...profile, handicap: 20 }, 1, false)
+    expect(build).toHaveBeenCalledTimes(2)
+    await round(profile, 1, true)
+    expect(build).toHaveBeenCalledTimes(3)
+    await round(profile, 1, true) // the same windy round resumed
+    expect(build).toHaveBeenCalledTimes(3)
+    useGridStore(store, 'v2')
+    await round(profile, 1, false)
+    expect(build).toHaveBeenCalledTimes(4)
+  }, 60000)
+
+  it('a store that fails only costs a rebuild', async () => {
+    const broken: GridStore = { get: () => Promise.reject(new Error('gone')), put: () => Promise.reject(new Error('full')) }
+    useGridStore(broken, 'v1')
+    const g = await round(profile, 1, false)
+    expect(g.holeNumber).toBe(openFairwayHole.number)
+  })
+
+  it('the next hole comes from the saved grids when it is there', async () => {
+    const store = memoryGridStore()
+    useGridStore(store, 'v1')
+    const two: Course = { name: 'Two', holes: [openFairwayHole, { ...openFairwayHole, number: 2 }] }
+    const post = () => {}
+    await handleMessage({ type: 'init', reqId: 1, course: two, profile, seed: 3, wind: false }, post)
+    await handleMessage({ type: 'loadHole', reqId: 2, holeIndex: 0 }, post)
+    await backgroundIdle() // hole 2 built in the background and saved
+    expect(store.size()).toBe(2)
+    const steps = vi.mocked(valueGrid.buildValueGridSteps)
+    steps.mockClear()
+    await handleMessage({ type: 'init', reqId: 3, course: two, profile, seed: 4, wind: false }, post)
+    await handleMessage({ type: 'loadHole', reqId: 4, holeIndex: 0 }, post)
+    await backgroundIdle()
+    expect(steps).not.toHaveBeenCalled()
+  }, 60000)
+})
+
+afterEach(() => useGridStore(null, null))
 
 describe('engine.worker import', () => {
   it('has no side effects in jsdom', () => {
@@ -166,18 +259,18 @@ describe('terrain in the worker', () => {
     const ball = { pos: tee, surface: 'tee' as const }
     const drive = { club: '7i' as const, swing: 'full' as const, aim: { x: tee.x, y: tee.y + 150 } }
 
-    const play = (terrain?: ArrayBuffer) => {
+    const play = async (terrain?: ArrayBuffer) => {
       const outs: WorkerOut[] = []
       const post = (m: WorkerOut) => { outs.push(m) }
-      handleMessage({ type: 'init', reqId: 1, course: real, profile, seed: 5, wind: false, terrain }, post)
-      handleMessage({ type: 'loadHole', reqId: 2, holeIndex: 0 }, post)
-      handleMessage({ type: 'hit', reqId: 3, ball, shot: drive, stroke: 0 }, post)
+      await handleMessage({ type: 'init', reqId: 1, course: real, profile, seed: 5, wind: false, terrain }, post)
+      await handleMessage({ type: 'loadHole', reqId: 2, holeIndex: 0 }, post)
+      await handleMessage({ type: 'hit', reqId: 3, ball, shot: drive, stroke: 0 }, post)
       const hit = outs.find(o => o.type === 'hitResult')
       if (!hit || hit.type !== 'hitResult') throw new Error(`no hit result: ${JSON.stringify(outs.map(o => o.type))}`)
       return hit.result
     }
-    expect(play(bin).rollPath).toBeDefined()
-    expect(play().rollPath).toBeUndefined()
+    expect((await play(bin)).rollPath).toBeDefined()
+    expect((await play()).rollPath).toBeUndefined()
   })
 
   it('the client sends a copy of the terrain buffer, so the caller keeps its bytes', async () => {

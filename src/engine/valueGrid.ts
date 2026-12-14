@@ -313,6 +313,19 @@ function inPlayMask(ctx: SimContext, g: ValueGrid, surfaces: Surface[]): Uint8Ar
  * streamSeed), so the result is deterministic per seed whatever the order cells are visited in.
  */
 export function buildValueGrid(ctx: SimContext, opts: BuildOptions): ValueGrid {
+  const steps = buildValueGridSteps(ctx, opts)
+  for (;;) {
+    const r = steps.next()
+    if (r.done) return r.value
+  }
+}
+
+/**
+ * buildValueGrid in small steps, for building a grid in the background: the generator yields after
+ * each cell it plans or values, so a caller can stop between steps and come back later. The work and
+ * its order are the same as buildValueGrid's, so the grid is bit-identical.
+ */
+export function* buildValueGridSteps(ctx: SimContext, opts: BuildOptions): Generator<void, ValueGrid, void> {
   const cell = opts.cell ?? 5
   const iterations = opts.iterations ?? 3
   const samples = Math.max(1, opts.samples ?? 24)
@@ -331,15 +344,21 @@ export function buildValueGrid(ctx: SimContext, opts: BuildOptions): ValueGrid {
     const s = surfaceAt(hole, p)
     surfaces[i] = s
     grid.values[i] = isPenalty(s) ? NaN : seedE(s, dist(p, hole.pin), bag.handicap)
+    if (i % cols === cols - 1) yield // a row at a time: the first lookups also build the hole's geometry index
   }
   grid.surfaces = surfaces
+  yield
 
   const mask = inPlayMask(ctx, grid, surfaces)
+  yield
   const center = greenCenter(hole)
   const active: number[] = []
   for (let i = 0; i < n; i++) if (!isPenalty(surfaces[i]) && surfaces[i] !== 'green') active.push(i)
   const plans = new Map<number, CellPlan>()
-  for (const i of active) plans.set(i, planCell(ctx, { pos: centerOf(i), surface: surfaces[i] }, mask[i] === 1, center))
+  for (const i of active) {
+    plans.set(i, planCell(ctx, { pos: centerOf(i), surface: surfaces[i] }, mask[i] === 1, center))
+    yield
+  }
 
   const meanOf = (from: BallState, shot: ShotInput, seed: number, count: number): number => {
     const rng = new AntitheticRng(makeRng(seed))
@@ -374,6 +393,7 @@ export function buildValueGrid(ctx: SimContext, opts: BuildOptions): ValueGrid {
         }
       }
       next[i] = 1 + best
+      yield
     }
     grid.values = next
   }

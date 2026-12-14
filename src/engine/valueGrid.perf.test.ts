@@ -29,8 +29,10 @@ describe('performance', () => {
   }
   // Commonwealth holes 7 and 10 are hilly: terrain carry and slope roll are all in the hot path. Hole 11 has
   // the most lidar tree stands in play, so tree crossings dominate.
-  // Real-course budget: 7.5 s. Lidar trees put far more shots in contact with trees (hole 11 builds in about
-  // 6.5 s; see task-10-report.md). Follow-up: cache built grids or prebuild them while idle, then tighten this.
+  // Real-course budget: 7.5 s for a whole build. Lidar trees put far more shots in contact with trees (hole 11
+  // builds in 6.5-8.5 s depending on the machine). The player rarely waits for one now: grids are saved on the
+  // device and the next hole is built in the background (see src/worker/gridCache.perf.test.ts for the wait at
+  // a hole's start). That does not make a build faster, so this budget stays: it guards the cold first hole.
   const REAL_COURSE_BUDGET_MS = 7500
   let commonwealth: Course
   beforeAll(async () => {

@@ -1,4 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+
+// Many tests here build whole grids (1-3 s alone); with the whole suite running in parallel that can pass
+// the default 5 s limit, so the file gets room. Speed is checked by `npm run test:perf`.
+vi.setConfig({ testTimeout: 30_000 })
+
 import { buildValueGrid, planCell, valueAt, type ValueGrid } from './valueGrid'
 import { greenCenter, layupSpots } from './options'
 import { buildBag } from './player'
