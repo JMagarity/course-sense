@@ -17,6 +17,9 @@ const MAX_STEPS = 400
 const SAMPLE_YDS = 2
 const REST_V2 = 1e-12
 
+// Module-level scratch buffers (hist, slopeBuf, probe): rollOnTerrain is NOT re-entrant. It is synchronous and
+// single-threaded, so this is safe today, but never call it from inside a callback it triggers (e.g. landingFactor)
+// or interleave two rolls: they would overwrite each other's state. The buffers avoid per-step allocation in the hot loop.
 // Scratch for the last LOOKUP_STEPS+1 states of the current block: x, y, dx, dy, v2, travelled.
 const F = 6
 const hist = new Float64Array((LOOKUP_STEPS + 1) * F)
@@ -71,53 +74,53 @@ export function rollOnTerrain(
   hist[0] = x; hist[1] = y; hist[2] = dx; hist[3] = dy; hist[4] = v2; hist[5] = 0
 
   for (;;) {
-  while (f > 0 && steps < MAX_STEPS && travelled < MAX_TRAVEL && block < LOOKUP_STEPS) {
-    const aS = (G_EFF * HOLD_SLOPE) / f
-    const s = slopeAtInto(hole, x, y, slopeBuf)
-    let ds = STEP
-    if (travelled + ds > MAX_TRAVEL) ds = MAX_TRAVEL - travelled
-    if (v2 < REST_V2) {
-      // at rest: hold, or creep downhill
-      const m = Math.hypot(s.x, s.y)
-      if (m <= HOLD_SLOPE / f) break
-      dx = -s.x / m
-      dy = -s.y / m
-      v2 = 2 * (G_EFF * m - aS) * ds
-      x += dx * ds
-      y += dy * ds
-    } else {
-      const ax = -aS * dx - G_EFF * s.x
-      const ay = -aS * dy - G_EFF * s.y
-      const along = ax * dx + ay * dy
-      const v2n = v2 + 2 * along * ds
-      if (v2n <= 0) {
-        ds = Math.min(ds, v2 / (-2 * along))
+    while (f > 0 && steps < MAX_STEPS && travelled < MAX_TRAVEL && block < LOOKUP_STEPS) {
+      const aS = (G_EFF * HOLD_SLOPE) / f
+      const s = slopeAtInto(hole, x, y, slopeBuf)
+      let ds = STEP
+      if (travelled + ds > MAX_TRAVEL) ds = MAX_TRAVEL - travelled
+      if (v2 < REST_V2) {
+        // at rest: hold, or creep downhill
+        const m = Math.hypot(s.x, s.y)
+        if (m <= HOLD_SLOPE / f) break
+        dx = -s.x / m
+        dy = -s.y / m
+        v2 = 2 * (G_EFF * m - aS) * ds
         x += dx * ds
         y += dy * ds
-        v2 = 0
       } else {
-        x += dx * ds
-        y += dy * ds
-        const k = ds / v2
-        let nx = dx + ax * k
-        let ny = dy + ay * k
-        const len = Math.hypot(nx, ny)
-        nx /= len
-        ny /= len
-        dx = nx
-        dy = ny
-        v2 = v2n
+        const ax = -aS * dx - G_EFF * s.x
+        const ay = -aS * dy - G_EFF * s.y
+        const along = ax * dx + ay * dy
+        const v2n = v2 + 2 * along * ds
+        if (v2n <= 0) {
+          ds = Math.min(ds, v2 / (-2 * along))
+          x += dx * ds
+          y += dy * ds
+          v2 = 0
+        } else {
+          x += dx * ds
+          y += dy * ds
+          const k = ds / v2
+          let nx = dx + ax * k
+          let ny = dy + ay * k
+          const len = Math.hypot(nx, ny)
+          nx /= len
+          ny /= len
+          dx = nx
+          dy = ny
+          v2 = v2n
+        }
       }
-    }
-    travelled += ds
-    steps++
-    block++
-    const o = block * F
-    hist[o] = x; hist[o + 1] = y; hist[o + 2] = dx; hist[o + 3] = dy; hist[o + 4] = v2; hist[o + 5] = travelled
+      travelled += ds
+      steps++
+      block++
+      const o = block * F
+      hist[o] = x; hist[o + 1] = y; hist[o + 2] = dx; hist[o + 3] = dy; hist[o + 4] = v2; hist[o + 5] = travelled
 
-  }
-  if (block === 0) break
-  {
+    }
+    if (block === 0) break
+    {
       const here = surfaceXY(hole, x, y)
       if (here === surface) {
         nextSample = commit(hist, block, path, nextSample)
@@ -147,8 +150,8 @@ export function rollOnTerrain(
       const last = block * F
       for (let i = 0; i < F; i++) hist[i] = hist[last + i]
       block = 0
+    }
   }
-}
   const end = { x, y }
   const tail = path[path.length - 1]
   if (tail.x !== x || tail.y !== y) path.push(end)

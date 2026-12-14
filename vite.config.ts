@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { BRAND } from './src/ui/brand'
+import { MAX_PRECACHE_BYTES } from './src/course/precacheLimit'
 
 // Same values as --accent and --paper in src/ui/theme.css.
 const ACCENT = '#1d4d36'
@@ -33,6 +34,8 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,woff2,png,webmanifest,bin}'],
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,
+        // The terrain bin is ~2 MB, just under Workbox's 2 MiB default; keep headroom for re-imports and more courses.
+        maximumFileSizeToCacheInBytes: MAX_PRECACHE_BYTES,
       },
     }),
   ],

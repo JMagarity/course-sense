@@ -29,7 +29,7 @@ export function HoleReview({ records, round, course, last, renderFeedback, onDon
       <hr />
       <p className="label">Shot {i + 1} of {records.length}</p>
       <div className="result">
-        {renderFeedback({ record: records[i], round, hold: false })}
+        {renderFeedback({ record: records[i], round, hold: false, course })}
       </div>
       <hr />
       <button className="primary" onClick={() => (atEnd ? onDone() : setI(i + 1))}>

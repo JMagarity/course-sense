@@ -11,7 +11,7 @@ import { allowedSwings, carryForLie, type SimContext } from '../../engine/shot'
 import { sgBand, sgBandToPin, sgDisplay, sgReach, strokesGained, strokesGainedMap } from '../../engine/strokesGained'
 import { descentDeg, hasTerrain, heightAt, playsLike as elevationPlaysLike } from '../../engine/terrain'
 import { valueAt, type ValueGrid } from '../../engine/valueGrid'
-import type { Hole, ShotInput, Surface, Vec2 } from '../../engine/types'
+import type { Course, Hole, ShotInput, Surface, Vec2 } from '../../engine/types'
 import type { ShotViewerProps, UnsupportedReason } from '../../scene3d/ShotViewer'
 import type { AimViewProps } from '../../scene3d/AimView'
 import { loadActiveRound, loadSettings, saveActiveRound } from '../../storage'
@@ -32,7 +32,7 @@ import { recordFinishedRound, Summary } from './Summary'
 export type PlayClient = Pick<EngineClient, 'init' | 'hit'> & { loadHole: (i: number) => Promise<ValueGrid | void> }
 
 /** Slot for the decision feedback. `hold` is true while the card is being held back for the end of the hole. */
-export type FeedbackSlotProps = { record: ShotRecord; round: RoundState; hold: boolean }
+export type FeedbackSlotProps = { record: ShotRecord; round: RoundState; hold: boolean; /** The course with terrain attached, when loaded. */ course?: Course }
 
 type Props = {
   client: PlayClient
@@ -118,9 +118,9 @@ function describeEnd(record: ShotRecord, pin: Vec2): string {
 }
 
 /** Default feedback: the card after each shot, or a note while the hole's feedback is held. */
-function defaultFeedback({ record, round, hold }: FeedbackSlotProps): ReactNode {
+function defaultFeedback({ record, round, hold, course }: FeedbackSlotProps): ReactNode {
   if (hold) return <p className="muted">Feedback is held until the end of the hole.</p>
-  return <FeedbackCard grade={record.grade} hole={loadCourse(round.courseName).holes[record.hole]} from={record.from.pos} />
+  return <FeedbackCard grade={record.grade} hole={(course ?? loadCourse(round.courseName)).holes[record.hole]} from={record.from.pos} />
 }
 
 export function Play({ client, onExit, animate = true, renderFeedback = defaultFeedback, viewer: Viewer = LazyShotViewer, aimViewer: AimViewer = LazyAimView }: Props) {
@@ -279,7 +279,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
     }
     return (
       <HoleResultCard round={round} holeIndex={ended.holeIndex} putts={endRecord?.result.putts}
-        last={round.finished} onNext={onNext} />
+        last={round.finished} onNext={onNext} course={course} />
     )
   }
 
@@ -463,7 +463,7 @@ export function Play({ client, onExit, animate = true, renderFeedback = defaultF
         {last && !playing && (
           <div className="result">
             <p className="result-line">{describeResult(last, course.holes[last.hole].pin, round.pickedUp[last.hole])}</p>
-            {renderFeedback({ record: last, round, hold })}
+            {renderFeedback({ record: last, round, hold, course })}
           </div>
         )}
         <button type="button" className="link" aria-expanded={showCard} onClick={() => setShowCard(v => !v)}>
