@@ -343,12 +343,13 @@ function utmToLocal(frame, e, n, hint) {
 
 /**
  * Is a hole-frame point inside the course: strictly within the bounds and not in the hole's OB area (even-odd).
+ * Rules-file OB (`rule`) is a stake line for one hole, not the course boundary, so it does not count.
  * Points on the bounds edge count as outside: there the OB ring's own edge makes the test ambiguous.
  */
 const inCourse = (hole, p) => {
   const { min, max } = hole.bounds
   return p.x > min.x && p.x < max.x && p.y > min.y && p.y < max.y &&
-    !hole.areas.some(a => a.surface === 'ob' && inside(p, a.points))
+    !hole.areas.some(a => a.surface === 'ob' && !a.rule && inside(p, a.points))
 }
 
 /**
@@ -367,7 +368,7 @@ function replaceTrees(lidar, g) {
     const rect = [{ x: min.x, y: min.y }, { x: max.x, y: min.y }, { x: max.x, y: max.y }, { x: min.x, y: max.y }].map(local)
     const rows = []
     fillPolygon(rect, W, H, (y, x0, x1) => { tmp.fill(1, y * W + x0, y * W + x1); rows.push(y) })
-    for (const a of h.areas) if (a.surface === 'ob') fillPolygon(a.points.map(local), W, H, (y, x0, x1) => tmp.fill(0, y * W + x0, y * W + x1))
+    for (const a of h.areas) if (a.surface === 'ob' && !a.rule) fillPolygon(a.points.map(local), W, H, (y, x0, x1) => tmp.fill(0, y * W + x0, y * W + x1))
     for (const y of new Set(rows)) for (let k = y * W; k < (y + 1) * W; k++) { course1m[k] |= tmp[k]; tmp[k] = 0 }
   })
 
@@ -425,7 +426,7 @@ function osmOutside(hole, areas) {
   const w = max.x - min.x, h = max.y - min.y
   const px = a => a.points.map(p => ({ x: p.x - min.x, y: p.y - min.y }))
   const course = new Uint8Array(w * h).fill(1), trees = new Uint8Array(w * h)
-  for (const a of hole.areas) if (a.surface === 'ob') fillPolygon(px(a), w, h, (y, x0, x1) => course.fill(0, y * w + x0, y * w + x1))
+  for (const a of hole.areas) if (a.surface === 'ob' && !a.rule) fillPolygon(px(a), w, h, (y, x0, x1) => course.fill(0, y * w + x0, y * w + x1))
   for (const a of areas) fillPolygon(px(a), w, h, (y, x0, x1) => trees.fill(1, y * w + x0, y * w + x1))
   const near = dilateMask(course, w, h, OUTSIDE_GAP_YD)
   for (let k = 0; k < trees.length; k++) trees[k] &= 1 - near[k]

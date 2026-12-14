@@ -24,9 +24,13 @@ describe('osm-to-course importer', () => {
     const frozen = fs.readFileSync('scripts/__fixtures__/commonwealth.import.json', 'utf8')
     expect(JSON.stringify(stripGeo(course))).toBe(frozen.trimEnd())
   })
-  it('with the rules file instead of the command-line pars, gives the same import (rules add no OB yet)', () => {
+  it('with the rules file instead of the command-line pars, differs from the frozen import only by hole 10\'s rules OB, last in its areas', () => {
     const frozen = fs.readFileSync('scripts/__fixtures__/commonwealth.import.json', 'utf8')
-    expect(JSON.stringify(stripGeo(run('commonwealth.json')))).toBe(frozen.trimEnd())
+    const c = stripGeo(run('commonwealth.json'))
+    const h10 = c.holes.find(h => h.number === 10)
+    const last = h10.areas.pop()
+    expect(last).toMatchObject({ surface: 'ob', rule: true })
+    expect(JSON.stringify(c)).toBe(frozen.trimEnd())
   })
   it('records the course origin and each hole\'s tee and heading', () => {
     expect(course.geo.lat0).toBeGreaterThan(40)
