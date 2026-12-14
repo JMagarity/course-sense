@@ -254,7 +254,9 @@ describe('terrain in the worker', () => {
     const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(p: string): Uint8Array }
     const raw = fs.readFileSync('src/course/commonwealth.terrain.bin')
     const bin = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer
-    const real = loadCourse('Commonwealth National Golf Club')
+    // Hole 1 alone, so no next hole is built in the background while this runs.
+    const full = loadCourse('Commonwealth National Golf Club')
+    const real = { ...full, holes: [full.holes[0]] }
     const tee = real.holes[0].tee
     const ball = { pos: tee, surface: 'tee' as const }
     const drive = { club: '7i' as const, swing: 'full' as const, aim: { x: tee.x, y: tee.y + 150 } }
