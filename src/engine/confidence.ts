@@ -3,7 +3,7 @@ import type { ShotGrade } from './evaluate'
 /** Below this decision cost (strokes) a play counts as the best one: no feedback "cost", not listed as worst. */
 export const BEST_PLAY_COST = 0.05
 /** A gap this big (strokes) can read "clearly better" when it is also well beyond the noise. */
-export const CLEAR_GAP = 0.25
+export const CLEAR_GAP = 0.30
 /** Standard errors a gap must exceed to read "clearly better". */
 export const CLEAR_SE = 3
 /** Standard errors a gap must exceed to read "slightly better". */
