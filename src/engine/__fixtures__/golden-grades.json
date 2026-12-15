@@ -1,0 +1,122 @@
+{
+  "tightObTeeHole": {
+    "chosenValue": 4.9428300279408734,
+    "bestValue": 4.853851344496549,
+    "bestShot": {
+      "club": "D",
+      "swing": "full",
+      "aim": {
+        "x": 0,
+        "y": 380
+      }
+    },
+    "top3Values": [
+      4.853851344496549,
+      4.87696856000724,
+      4.877452940878232
+    ],
+    "decisionCost": 0.08897868344432425,
+    "execution": 0.6288506468881385,
+    "strokesGained": 0.6295760932285761
+  },
+  "parFiveOverWaterHole": {
+    "chosenValue": 3.723223120903886,
+    "bestValue": 3.723223120903886,
+    "bestShot": {
+      "club": "D",
+      "swing": "full",
+      "aim": {
+        "x": 12.5,
+        "y": 507.5
+      }
+    },
+    "top3Values": [
+      3.723223120903886,
+      3.7245208504673273,
+      4.117931175080008
+    ],
+    "decisionCost": 0,
+    "execution": 0.665868610193765,
+    "strokesGained": 0.8201644411827318
+  },
+  "waterRightGreenHole": {
+    "chosenValue": 3.875190475135942,
+    "bestValue": 3.4361997557321358,
+    "bestShot": {
+      "club": "6i",
+      "swing": "full",
+      "aim": {
+        "x": 0,
+        "y": 400
+      }
+    },
+    "top3Values": [
+      3.4361997557321358,
+      3.4388443994156073,
+      3.4970557492652645
+    ],
+    "decisionCost": 0.4389907194038063,
+    "execution": 0.15465801003219282,
+    "strokesGained": -0.2126660825048723
+  },
+  "deepRoughTreesHole": {
+    "chosenValue": 6.028000669008911,
+    "bestValue": 4.574555843336569,
+    "bestShot": {
+      "club": "7i",
+      "swing": "punch",
+      "aim": {
+        "x": 43.30127018922193,
+        "y": 260
+      }
+    },
+    "top3Values": [
+      4.574555843336569,
+      4.585278026057179,
+      4.596074359648952
+    ],
+    "decisionCost": 1.4534448256723422,
+    "execution": -0.18705570173912278,
+    "strokesGained": -1.5939603557715323
+  },
+  "deepRoughForestHole": {
+    "chosenValue": 6.347711178199932,
+    "bestValue": 5.299470451284777,
+    "bestShot": {
+      "club": "6i",
+      "swing": "full",
+      "aim": {
+        "x": 93.96926207859083,
+        "y": 269.2020143325669
+      }
+    },
+    "top3Values": [
+      5.299470451284777,
+      5.362742943009631,
+      5.42560223157258
+    ],
+    "decisionCost": 1.0482407269151546,
+    "execution": 0.13265480745189784,
+    "strokesGained": -0.8760429134497549
+  },
+  "openFairwayHole": {
+    "chosenValue": 3.852408541866362,
+    "bestValue": 3.3785128605506807,
+    "bestShot": {
+      "club": "6i",
+      "swing": "full",
+      "aim": {
+        "x": 0,
+        "y": 400
+      }
+    },
+    "top3Values": [
+      3.3785128605506807,
+      3.399386205446203,
+      3.460288416089361
+    ],
+    "decisionCost": 0.4738956813156814,
+    "execution": 0.13187607676261281,
+    "strokesGained": -0.2500867129598894
+  }
+}
