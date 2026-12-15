@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { App } from './App'
 import { loadActiveRound, saveActiveRound, saveProfile, saveSettings } from '../storage'
 import { loadCourse } from '../course/course'
@@ -46,6 +46,28 @@ describe('App rounds', () => {
     expect(r.profile.mode).toBe('learning')
     expect(Number.isInteger(r.seed)).toBe(true)
     expect(client.init).toHaveBeenCalledWith(expect.anything(), r.profile, r.seed, true)
+  })
+
+  it('the home screen warms the round New round will start: same course, bag, seed and wind', async () => {
+    saveProfile(profile)
+    saveSettings({ holdFeedback: false, mode: 'learning', wind: true, shotCamera: true, sgMapBefore: false, course: '' })
+    const warm = vi.fn(async () => {})
+    render(<App client={{ ...client, warm }} />)
+    await waitFor(() => expect(warm).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: /new round/i }))
+    const r = loadActiveRound()!
+    expect(warm).toHaveBeenCalledWith(expect.objectContaining({ name: r.courseName }), r.profile, r.seed, true, undefined, 0)
+  })
+
+  it('with a round to resume, the home screen warms that round\'s current hole', async () => {
+    saveProfile(profile)
+    const round = { ...newRound(loadCourse(), profile, 99, 0, { wind: true }), holeIndex: 4 }
+    saveActiveRound(round)
+    const warm = vi.fn(async () => {})
+    render(<App client={{ ...client, warm }} />)
+    fireEvent.click(screen.getByRole('button', { name: /^home$/i }))
+    await waitFor(() => expect(warm).toHaveBeenCalled())
+    expect(warm).toHaveBeenLastCalledWith(expect.objectContaining({ name: round.courseName }), round.profile, 99, true, undefined, 4)
   })
 
   it('offers Resume when a round is saved and keeps its seed', () => {

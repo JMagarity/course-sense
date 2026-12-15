@@ -1,4 +1,6 @@
-# Builds the app for GitHub Pages (served from /course-sense/) and publishes it on every push to main.
+# Tests, then builds the app for GitHub Pages (served from /course-sense/) and publishes it, on every push to
+# main. A failing test stops the deploy, so the live site keeps the last version that passed. The timing checks
+# (npm run test:perf) are left out: they depend on the machine.
 name: Deploy to GitHub Pages
 
 on:
@@ -16,7 +18,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

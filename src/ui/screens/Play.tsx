@@ -29,7 +29,7 @@ import { Scorecard } from './Scorecard'
 import { recordFinishedRound, Summary } from './Summary'
 
 /** `loadHole` may resolve with the hole's value grid (for the strokes-gained map); without one there is no map. */
-export type PlayClient = Pick<EngineClient, 'init' | 'hit'> & { loadHole: (i: number) => Promise<ValueGrid | void> }
+export type PlayClient = Pick<EngineClient, 'init' | 'hit'> & Partial<Pick<EngineClient, 'warm'>> & { loadHole: (i: number) => Promise<ValueGrid | void> }
 
 /** Slot for the decision feedback. `hold` is true while the card is being held back for the end of the hole. */
 export type FeedbackSlotProps = { record: ShotRecord; round: RoundState; hold: boolean; /** The course with terrain attached, when loaded. */ course?: Course }

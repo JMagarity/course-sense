@@ -52,6 +52,15 @@ export class EngineClient {
     await this.request(reqId => ({ type: 'init', reqId, course, profile, seed, wind, terrain: bin }), bin ? [bin] : [])
   }
 
+  /**
+   * Gets the engine ready for a round before it starts: init with the round's own course, bag, seed and wind,
+   * then build hole `i` in the background. A later init with the same values keeps what was built.
+   */
+  async warm(course: Course, profile: PlayerProfile, seed: number, wind = false, terrain?: ArrayBuffer, i = 0): Promise<void> {
+    await this.init(course, profile, seed, wind, terrain)
+    await this.request(reqId => ({ type: 'warm', reqId, holeIndex: i }))
+  }
+
   /** Loads hole `i`; resolves with a copy of its expected-strokes grid, for the strokes-gained map. */
   async loadHole(i: number): Promise<ValueGrid> {
     const m = await this.request(reqId => ({ type: 'loadHole', reqId, holeIndex: i }))

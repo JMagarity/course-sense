@@ -158,16 +158,38 @@ function runSlice(s: State, p: Prebuild): void {
   setTimeout(() => runSlice(s, p), 0)
 }
 
+const profileKey = (p: PlayerProfile) => gridKey({ version: '', course: '', terrain: false, holeNumber: 0, profile: p, wind: CALM })
+
+/** Whether an init describes the round the worker is already set up for. */
+function sameRound(s: State, m: Extract<WorkerIn, { type: 'init' }>): boolean {
+  return s.course.name === m.course.name && s.course.holes.length === m.course.holes.length && s.terrain === !!m.terrain &&
+    s.seed === m.seed && s.wind === m.wind && profileKey(s.profile) === profileKey(m.profile)
+}
+
 async function handle(msg: WorkerIn, post: (m: WorkerOut) => void): Promise<void> {
   try {
     switch (msg.type) {
       case 'init': {
+        // The same round again (warmed from the home screen, or Play mounting once more): keep the grids built
+        // and any background build, but no hole is loaded until loadHole asks for one.
+        if (state && sameRound(state, msg)) {
+          state.holeIndex = -1
+          post({ type: 'ready', reqId: msg.reqId })
+          return
+        }
         if (state?.prebuild) stopPrebuild(state)
         const store = await gridStore.catch(() => null)
         state = {
           course: msg.terrain ? attachTerrain(msg.course, msg.terrain) : msg.course, profile: msg.profile, bag: buildBag(msg.profile),
           seed: msg.seed, wind: msg.wind, terrain: !!msg.terrain, holeIndex: -1, grids: new Map(), store, prebuild: null,
         }
+        post({ type: 'ready', reqId: msg.reqId })
+        return
+      }
+      case 'warm': {
+        const s = state
+        if (!s) throw new Error('Engine is not initialised')
+        if (Number.isInteger(msg.holeIndex) && msg.holeIndex >= 0) startPrebuild(s, msg.holeIndex)
         post({ type: 'ready', reqId: msg.reqId })
         return
       }

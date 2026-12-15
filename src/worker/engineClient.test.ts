@@ -142,7 +142,7 @@ describe('EngineClient with an in-process worker', () => {
     const two: Course = { name: 'Two', holes: [openFairwayHole, { ...openFairwayHole, number: 2 }] }
     const posts: WorkerOut[] = []
     const post = (m: WorkerOut) => { posts.push(m) }
-    await handleMessage({ type: 'init', reqId: 1, course: two, profile, seed: 3, wind: false }, post)
+    await handleMessage({ type: 'init', reqId: 1, course: two, profile, seed: 33, wind: false }, post) // a round no earlier test set up
     await handleMessage({ type: 'loadHole', reqId: 2, holeIndex: 0 }, post)
     await new Promise(r => setTimeout(r, 50)) // a few slices in
     expect(steps).toHaveBeenCalled()
@@ -151,6 +151,36 @@ describe('EngineClient with an in-process worker', () => {
     expect(posts[posts.length - 1]).toMatchObject({ type: 'holeReady', holeIndex: 1 })
     expect(build).not.toHaveBeenCalled()
     expect(steps).not.toHaveBeenCalled() // the one started before the mockClear was finished
+    await backgroundIdle()
+  })
+})
+
+describe('warming a round before it starts', () => {
+  it('warm builds hole 1 in the background; the same round\'s init keeps it, another round starts afresh', async () => {
+    useGridStore(null, null)
+    const build = vi.mocked(valueGrid.buildValueGrid)
+    const steps = vi.mocked(valueGrid.buildValueGridSteps)
+    const post = () => {}
+    build.mockClear(); steps.mockClear()
+    await handleMessage({ type: 'init', reqId: 1, course, profile, seed: 8, wind: false }, post)
+    await handleMessage({ type: 'warm', reqId: 2, holeIndex: 0 }, post)
+    await backgroundIdle()
+    expect(steps).toHaveBeenCalledTimes(1)
+    // "New round" with the same course, bag, seed and wind: the init is a no-op and hole 1 is ready.
+    await handleMessage({ type: 'init', reqId: 3, course, profile: { ...profile }, seed: 8, wind: false }, post)
+    await handleMessage({ type: 'loadHole', reqId: 4, holeIndex: 0 }, post)
+    expect(build).not.toHaveBeenCalled()
+    // Another seed (or bag, wind, course) is another round: nothing is kept.
+    await handleMessage({ type: 'init', reqId: 5, course, profile, seed: 9, wind: false }, post)
+    await handleMessage({ type: 'loadHole', reqId: 6, holeIndex: 0 }, post)
+    expect(build).toHaveBeenCalledTimes(1)
+  })
+
+  it('the client sends init then warm', async () => {
+    const w = fakeWorker()
+    const client = new EngineClient(w as unknown as Worker)
+    await client.warm(course, profile, 8, false, undefined, 0)
+    expect((w.posted as { type: string }[]).map(m => m.type)).toEqual(['init', 'warm'])
     await backgroundIdle()
   })
 })

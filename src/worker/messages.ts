@@ -11,6 +11,8 @@ export type WorkerIn =
       /** The course's terrain file; the worker attaches it to the course. Absent: play flat. */
       terrain?: ArrayBuffer }
   | { type: 'loadHole'; reqId: number; holeIndex: number }
+  /** Start building hole `holeIndex` in the background (or fetching it from the saved grids); replies ready at once. */
+  | { type: 'warm'; reqId: number; holeIndex: number }
   /** `stroke` = strokes already taken on the hole; seeds the shot's rng so a resumed round replays. */
   | { type: 'hit'; reqId: number; ball: BallState; shot: ShotInput; stroke?: number }
 
