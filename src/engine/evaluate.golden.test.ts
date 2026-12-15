@@ -1,7 +1,6 @@
 // Golden grades: freezes gradeShot's values so feedback bookkeeping can never change a grade.
 // Regenerate (only on purpose): GOLDEN_WRITE=1 npx vitest run src/engine/evaluate.golden.test.ts
 import { describe, it, expect } from 'vitest'
-import { writeFileSync, readFileSync } from 'node:fs'
 import { gradeShot } from './evaluate'
 import { buildValueGrid } from './valueGrid'
 import { candidateOptions } from './options'
@@ -16,6 +15,9 @@ import {
 } from '../course/fixtures'
 
 const ALL: ClubId[] = ['D', '3W', '5W', '4i', '5i', '6i', '7i', '8i', '9i', 'PW', 'GW', 'SW', 'LW', 'P']
+// The project has no Node type definitions, so fs is loaded by a variable name and process declared here.
+declare const process: { env: Record<string, string | undefined> }
+const FS = 'node:fs'
 const FILE = 'src/engine/__fixtures__/golden-grades.json'
 
 const FIXTURES: Array<[string, Hole, BallState]> = [
@@ -49,7 +51,8 @@ function record() {
 }
 
 describe('golden grades', () => {
-  it('gradeShot values match the recorded grades exactly', () => {
+  it('gradeShot values match the recorded grades exactly', async () => {
+    const { writeFileSync, readFileSync } = await import(/* @vite-ignore */ FS)
     const got = JSON.parse(JSON.stringify(record()))
     if (process.env.GOLDEN_WRITE === '1') {
       writeFileSync(FILE, JSON.stringify(got, null, 2) + '\n')

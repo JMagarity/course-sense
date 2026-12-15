@@ -6,8 +6,17 @@ import { makeRng, type Rng } from './rng'
 import { AntitheticRng, valueAt, type ValueGrid } from './valueGrid'
 import { candidateOptions } from './options'
 import { strokesGained } from './strokesGained'
+import { dist } from './geometry'
 
-export type OptionEval = { shot: ShotInput; value: number; pPenalty: number; pGreen: number }
+/** Shares of an option's samples by where they finish, plus how often the shot itself went wrong. */
+export type Outcome = {
+  green: number; fairway: number; rough: number; deepRough: number; bunker: number; trees: number; penalty: number
+  treeHit: number; mishit: number
+  /** Mean yards to the pin over samples not finishing on the green; undefined if all did. */
+  leftYds?: number
+}
+
+export type OptionEval = { shot: ShotInput; value: number; pPenalty: number; pGreen: number; outcome?: Outcome }
 
 export type ShotGrade = {
   chosen: OptionEval
@@ -38,22 +47,48 @@ export const FINALISTS = 16
  * A ball that comes to rest on the green is valued with expectedPutts at its rest point (valueAt
  * does this), not the sampled putt count, for lower variance. Samples come in antithetic pairs
  * (see AntitheticRng) drawn from `rng`. pPenalty / pGreen: share of samples with a penalty stroke /
- * finishing on the green.
+ * finishing on the green. outcome: the same samples tallied by finishing surface (see Outcome).
+ * `samples`, when given, receives each sample's penalty + valueAt(end) in sample order.
  */
 export function evaluateOption(
-  ctx: SimContext, grid: ValueGrid, ball: BallState, shot: ShotInput, n: number, rng: Rng,
+  ctx: SimContext, grid: ValueGrid, ball: BallState, shot: ShotInput, n: number, rng: Rng, samples?: number[],
 ): OptionEval {
   const count = Math.max(1, Math.floor(n))
   const anti = new AntitheticRng(rng)
   let sum = 0, pen = 0, green = 0
+  let penFinish = 0, fairway = 0, rough = 0, deepRough = 0, bunker = 0, trees = 0, treeHit = 0, mishit = 0
+  let left = 0, leftN = 0
   for (let k = 0; k < count; k++) {
     anti.startSample(k)
     const r = simulateShot(ctx, ball, shot, anti)
-    sum += r.penalty + valueAt(grid, ctx, r.end)
+    const v = r.penalty + valueAt(grid, ctx, r.end)
+    sum += v
+    samples?.push(v)
     if (r.penalty > 0) pen++
-    if (r.end.surface === 'green') green++
+    const s = r.end.surface
+    if (s === 'green') green++
+    else {
+      left += dist(r.end.pos, ctx.hole.pin)
+      leftN++
+    }
+    if (r.penalty > 0) penFinish++
+    else {
+      if (s === 'tee' || s === 'fairway') fairway++
+      else if (s === 'rough') rough++
+      else if (s === 'deep_rough') deepRough++
+      else if (s === 'bunker') bunker++
+      else if (s === 'trees') trees++
+      else if (s === 'water' || s === 'ob') penFinish++ // lost ball with no stroke charged still counts as a penalty finish
+    }
+    if (r.events.includes('trees')) treeHit++
+    if (r.events.includes('mishit')) mishit++
   }
-  return { shot, value: 1 + sum / count, pPenalty: pen / count, pGreen: green / count }
+  const outcome: Outcome = {
+    green: green / count, fairway: fairway / count, rough: rough / count, deepRough: deepRough / count,
+    bunker: bunker / count, trees: trees / count, penalty: penFinish / count, treeHit: treeHit / count, mishit: mishit / count,
+    ...(leftN > 0 ? { leftYds: left / leftN } : {}),
+  }
+  return { shot, value: 1 + sum / count, pPenalty: pen / count, pGreen: green / count, outcome }
 }
 
 const seedFrom = (rng: Rng) => Math.floor(rng.next() * 4294967296) >>> 0

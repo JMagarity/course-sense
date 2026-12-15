@@ -6,7 +6,10 @@ import { buildBag } from './player'
 import { simulateShot, type SimContext } from './shot'
 import { makeRng } from './rng'
 import type { BallState, ClubId, Hole } from './types'
-import { openFairwayHole, OPEN_FAIRWAY_BALL, deepRoughTreesHole, DEEP_ROUGH_TREES_BALL } from '../course/fixtures'
+import {
+  openFairwayHole, OPEN_FAIRWAY_BALL, deepRoughTreesHole, DEEP_ROUGH_TREES_BALL, deepRoughForestHole, DEEP_ROUGH_FOREST_BALL,
+  tightObTeeHole, TIGHT_OB_TEE_BALL, parFiveOverWaterHole, PAR_FIVE_WATER_BALL, waterRightGreenHole, WATER_RIGHT_GREEN_BALL,
+} from '../course/fixtures'
 import { loadCourse } from '../course/course'
 
 const ALL: ClubId[] = ['D', '3W', '5W', '4i', '5i', '6i', '7i', '8i', '9i', 'PW', 'GW', 'SW', 'LW', 'P']
@@ -33,6 +36,54 @@ describe('evaluateOption', () => {
     const a = evaluateOption(ctx, grid, OPEN_FAIRWAY_BALL, shot, 100, makeRng(11))
     const b = evaluateOption(ctx, grid, OPEN_FAIRWAY_BALL, shot, 100, makeRng(11))
     expect(a).toEqual(b)
+  })
+})
+
+describe('evaluateOption outcome tallies', () => {
+  const FIX: Array<[string, Hole, BallState]> = [
+    ['tightObTee', tightObTeeHole, TIGHT_OB_TEE_BALL],
+    ['parFiveOverWater', parFiveOverWaterHole, PAR_FIVE_WATER_BALL],
+    ['waterRightGreen', waterRightGreenHole, WATER_RIGHT_GREEN_BALL],
+    ['deepRoughTrees', deepRoughTreesHole, DEEP_ROUGH_TREES_BALL],
+    ['deepRoughForest', deepRoughForestHole, DEEP_ROUGH_FOREST_BALL],
+    ['openFairway', openFairwayHole, OPEN_FAIRWAY_BALL],
+  ]
+
+  it('outcome shares add up to 1 and penalty equals pPenalty', () => {
+    for (const [name, hole, ball] of FIX) {
+      const ctx = ctxFor(hole, 12)
+      const grid = buildValueGrid(ctx, { seed: 1 })
+      const shot = candidateOptions(ctx, ball, grid)[0]
+      const e = evaluateOption(ctx, grid, ball, shot, 400, makeRng(3))
+      const o = e.outcome!
+      expect(o, name).toBeDefined()
+      const total = o.green + o.fairway + o.rough + o.deepRough + o.bunker + o.trees + o.penalty
+      expect(Math.abs(total - 1), name).toBeLessThan(1e-9)
+      expect(o.penalty, name).toBe(e.pPenalty)
+      expect(o.green, name).toBe(e.pGreen)
+    }
+  }, 60_000)
+
+  it('samples sink receives n values whose mean + 1 is value', () => {
+    const ctx = ctxFor(openFairwayHole, 12)
+    const grid = buildValueGrid(ctx, { seed: 1 })
+    const shot = candidateOptions(ctx, OPEN_FAIRWAY_BALL, grid)[0]
+    const samples: number[] = []
+    const e = evaluateOption(ctx, grid, OPEN_FAIRWAY_BALL, shot, 400, makeRng(3), samples)
+    expect(samples.length).toBe(400)
+    const mean = samples.reduce((a, b) => a + b, 0) / samples.length
+    expect(Math.abs(1 + mean - e.value)).toBeLessThan(1e-12)
+  })
+
+  it('tree hits and mishits count events', () => {
+    const ctx = ctxFor(deepRoughForestHole, 12)
+    const grid = buildValueGrid(ctx, { seed: 1 })
+    const shot = candidateOptions(ctx, DEEP_ROUGH_FOREST_BALL, grid)[0]
+    const o = evaluateOption(ctx, grid, DEEP_ROUGH_FOREST_BALL, shot, 400, makeRng(3)).outcome!
+    expect(o.treeHit).toBeGreaterThan(0)
+    expect(o.treeHit).toBeLessThanOrEqual(1)
+    expect(o.mishit).toBeGreaterThanOrEqual(0)
+    expect(o.mishit).toBeLessThanOrEqual(1)
   })
 })
 
