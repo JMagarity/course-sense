@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import type { ShotGrade } from '../../engine/evaluate'
 import type { Hole, Vec2 } from '../../engine/types'
-import { BEST_PLAY_COST } from '../../engine/round'
+import { BEST_PLAY_COST, type Category } from '../../engine/round'
+import { explainDecision } from '../explain'
 import { describeShots, fmt1, fmtExecution, fmtSG, mergeRows, pct } from '../format'
 
-type Props = { grade: ShotGrade; hole: Hole; from?: Vec2 }
+type Props = { grade: ShotGrade; hole: Hole; from?: Vec2; category?: Category }
 
 /**
  * Expected strokes from the ball before the shot, recovered from the grade: strokesGained - execution
@@ -16,16 +17,18 @@ function expectedBefore(grade: ShotGrade): number | undefined {
 }
 
 /** The decision feedback for one shot, led by its strokes gained, with the top 3 plays and execution on tap. */
-export function FeedbackCard({ grade, hole, from }: Props) {
+export function FeedbackCard({ grade, hole, from, category }: Props) {
   const [open, setOpen] = useState(false)
   const { chosen, best, decisionCost } = grade
   const [bestName, chosenName] = describeShots([best.shot, chosen.shot], hole, from)
   const rows = mergeRows(grade.top3, hole, from)
-  const isBest = decisionCost < BEST_PLAY_COST
+  const explanation = explainDecision(grade, category, hole, from)
   const before = expectedBefore(grade)
   // A play's expected strokes gained: the expectation before the shot minus the play's own.
   const expSG = (value: number) => fmtSG((before as number) - value)
 
+  // Only a legacy grade (no explanation) uses the old cost threshold to decide the play was the best.
+  const isBest = decisionCost < BEST_PLAY_COST
   const lines = before !== undefined
     ? isBest
       // Within BEST_PLAY_COST the play counts as the best one: name and number it as the best, as Details does.
@@ -38,7 +41,13 @@ export function FeedbackCard({ grade, hole, from }: Props) {
   return (
     <div className="feedback">
       {grade.strokesGained !== undefined && <p className="feedback-sg">Strokes gained: {fmtSG(grade.strokesGained)}</p>}
-      {lines.map(l => <p key={l} className="feedback-line">{l}</p>)}
+      {explanation ? (
+        <>
+          <p className="feedback-headline">{explanation.headline}</p>
+          {explanation.reason && <p className="feedback-reason">{explanation.reason}</p>}
+          {explanation.takeaway && <p className="feedback-takeaway"><strong>Takeaway:</strong> {explanation.takeaway}</p>}
+        </>
+      ) : lines.map(l => <p key={l} className="feedback-line">{l}</p>)}
       <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(o => !o)}>
         {open ? 'Hide details' : 'Details'}
       </button>

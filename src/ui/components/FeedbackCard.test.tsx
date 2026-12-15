@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { FeedbackCard } from './FeedbackCard'
 import { OPEN_FAIRWAY_BALL, openFairwayHole as hole } from '../../course/fixtures'
-import type { OptionEval, ShotGrade } from '../../engine/evaluate'
+import type { OptionEval, Outcome, ShotGrade } from '../../engine/evaluate'
 
 afterEach(cleanup)
 
@@ -130,5 +130,53 @@ describe('FeedbackCard merged rows', () => {
     const rows = within(screen.getByRole('table')).getAllByRole('row')
     expect(rows).toHaveLength(2)
     expect(within(rows[1]).getByText('Chip at the pin (PW, GW or SW)')).toBeTruthy()
+  })
+})
+
+describe('FeedbackCard explained grade', () => {
+  const outcome = (o: Partial<Outcome> = {}): Outcome => ({
+    green: 0, fairway: 1, rough: 0, deepRough: 0, bunker: 0, trees: 0, penalty: 0, treeHit: 0, mishit: 0, ...o,
+  })
+  const withOutcome = (e: OptionEval, o: Outcome): OptionEval => ({ ...e, outcome: o })
+  const newGrade = (over: Partial<ShotGrade> = {}): ShotGrade => grade({
+    strokesGained: -0.9,
+    gapSE: 0.05,
+    best: withOutcome(punch, outcome({ penalty: 0.02 })),
+    chosen: withOutcome(five, outcome({ penalty: 0.5 })),
+    ...over,
+  })
+
+  it('renders strokes gained, headline, reason, then takeaway, with no Best play line', () => {
+    render(<FeedbackCard grade={newGrade()} category="approach" {...props} />)
+    const children = [...document.querySelectorAll('.feedback > p')]
+    expect(children.map(p => p.className)).toEqual([
+      'feedback-sg', 'feedback-headline', 'feedback-reason', 'feedback-takeaway',
+    ])
+    expect(children[0].textContent).toBe('Strokes gained: −0.90')
+    expect(children[1].textContent).toMatch(/clearly better/)
+    expect(children[2].textContent).toMatch(/water or out of bounds/)
+    expect(children[3].textContent).toMatch(/^Takeaway: /)
+    expect(screen.queryByText(/Best play:/)).toBeNull()
+    expect(screen.queryByText(/^Yours/)).toBeNull()
+  })
+
+  it('does not decide a new grade is best from its decision cost alone', () => {
+    // decisionCost 0.02 is under BEST_PLAY_COST, but the explanation, not the legacy rule, decides.
+    render(<FeedbackCard grade={newGrade({ decisionCost: 0.02 })} category="approach" {...props} />)
+    expect(screen.queryByText(/Best play:/)).toBeNull()
+    expect(document.querySelector('.feedback-headline')).not.toBeNull()
+  })
+
+  it('still opens Details with the table', () => {
+    render(<FeedbackCard grade={newGrade()} category="approach" {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: /details/i }))
+    expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(4)
+  })
+
+  it("shows today's lines for a calibration-bot grade (cost 0, no gapSE, no outcome)", () => {
+    const botGrade = grade({ chosen: punch, best: punch, top3: [punch], decisionCost: 0, execution: 0 })
+    render(<FeedbackCard grade={botGrade} category="approach" {...props} />)
+    expect(screen.getByText('Best play: Punch out to the fairway, 4.6 expected strokes to finish')).toBeTruthy()
+    expect(document.querySelector('.feedback-headline')).toBeNull()
   })
 })
