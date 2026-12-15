@@ -19,6 +19,8 @@ const THRESHOLD: Record<Factor, number> = {
   penalty: 0.10, trouble: 0.15, green: 0.15, distance: 20, mishit: 0.15, treeHit: 0.15,
 }
 /** Tie order: the first factor listed wins equal scores. */
+/** Slack so a difference exactly at its threshold is not lost to float error (0.35 - 0.25 < 0.1). */
+const EPS = 1e-9
 const FACTOR_ORDER: Factor[] = ['penalty', 'trouble', 'green', 'distance', 'mishit', 'treeHit']
 
 export const TAKEAWAYS: Record<Factor, string> & Partial<Record<`${Category}:${Factor}`, string>> = {
@@ -72,12 +74,12 @@ function differences(b: Outcome, w: Outcome, category: Category | undefined): Pa
 function pickFactor(b: Outcome, w: Outcome, category: Category | undefined): Factor | null {
   const d = differences(b, w, category)
   let best: Factor | null = null
-  let bestScore = 1
+  let bestScore = 1 - EPS
   for (const f of FACTOR_ORDER) {
     const diff = d[f]
     if (diff === undefined) continue
     const score = diff / THRESHOLD[f]
-    if (score >= bestScore && (best === null || score > bestScore)) { best = f; bestScore = score }
+    if (best === null ? score >= bestScore : score > bestScore + EPS) { best = f; bestScore = score }
   }
   return best
 }

@@ -86,10 +86,17 @@ describe('explainDecision factors', () => {
   })
   it('breaks a tie by the order penalty, trouble, green, distance, mishit, treeHit', () => {
     expect(explain(lost({}, { mishit: 0.15, treeHit: 0.15 })).factor).toBe('mishit')
-    // penalty 0.1 -> 1; trouble includes penalty (0.1/0.15 < 1 alone) ; mishit 0.1 -> <1
-    expect(explain(lost({}, { penalty: 0.15, mishit: 0.15 })).factor).toBe('penalty')
+    // trouble 0.15 -> 1 ties with distance 20 yd -> 1: trouble first
+    expect(explain(lost({ leftYds: 10 }, { trees: 0.15, leftYds: 30 })).factor).toBe('trouble')
     // green 0.15 -> 1 ties with distance 20 yd -> 1: green first
     expect(explain(lost({ green: 0.15, leftYds: 10 }, { green: 0, leftYds: 30 })).factor).toBe('green')
+  })
+  it('counts a difference exactly at a threshold despite float error', () => {
+    expect(0.35 - 0.25).toBeLessThan(0.1)
+    expect(explain(lost({ penalty: 0.25 }, { penalty: 0.35 })).factor).toBe('penalty')
+    // trouble is a sum of four floats
+    const e = explain(lost({ trees: 0.1, bunker: 0.1, deepRough: 0.05 }, { trees: 0.1, bunker: 0.2, deepRough: 0.1, penalty: 0.1 }))
+    expect(e.factor).toBe('trouble')
   })
   it('ignores the green factor on a tee shot', () => {
     const g = lost({ green: 0.6 }, { green: 0.2 })
@@ -103,8 +110,10 @@ describe('explainDecision factors', () => {
     const g = lost({ green: 0.05, leftYds: undefined }, { green: 0.05, leftYds: 60 })
     const e = explain(g)
     expect(e.factor).toBeNull()
-    expect(JSON.stringify(e)).not.toContain('NaN')
-    expect(JSON.stringify(e)).not.toContain('undefined')
+    for (const text of [e.headline, e.reason, e.takeaway ?? '']) {
+      expect(text).not.toContain('NaN')
+      expect(text).not.toContain('undefined')
+    }
   })
 })
 
