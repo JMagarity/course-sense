@@ -66,6 +66,12 @@ describe('strokeRows', () => {
     expect(total).toBeCloseTo(5.0 - 10)
   })
 
+  it('gives best: null for a new-grade shot whose cost is within the noise', () => {
+    const r = rec(five, punch, 5.0, 3.4)
+    r.grade = { ...r.grade, decisionCost: 0.1, gapSE: 0.06 }
+    expect(strokeRows([r], hole).rows[0].best).toBeNull()
+  })
+
   it('has no putts row when the hole ended without putting, and no total for a legacy shot', () => {
     const { putts, total } = strokeRows([rec(five, punch, 5.0, 3.4, { legacy: true })], hole)
     expect(putts).toBeNull()

@@ -1,5 +1,5 @@
 import type { ShotRecord } from '../../engine/round'
-import { BEST_PLAY_COST } from '../../engine/round'
+import { isMistake } from '../../engine/confidence'
 import type { ShotEvent } from '../../engine/shot'
 import type { Hole } from '../../engine/types'
 import { describeShots, fmtSG } from '../format'
@@ -29,9 +29,9 @@ export function strokeRows(
 ): { rows: StrokeRow[]; putts: PuttRow | null; total?: number } {
   let stroke = 1
   const rows = records.map((r): StrokeRow => {
-    const { chosen, best, decisionCost, execution, strokesGained } = r.grade
+    const { chosen, best, execution, strokesGained } = r.grade
     const before = strokesGained === undefined ? undefined : strokesGained - execution + chosen.value
-    const isBest = decisionCost < BEST_PLAY_COST
+    const isBest = !isMistake(r.grade)
     const [bestName, chosenName] = describeShots([best.shot, chosen.shot], hole, r.from.pos)
     const row: StrokeRow = {
       stroke,

@@ -3,6 +3,7 @@ import type { PlayerProfile } from './player'
 import type { ShotResult } from './shot'
 import type { ShotGrade } from './evaluate'
 import { dist } from './geometry'
+import { isMistake } from './confidence'
 import { CALM, holeWind, type Wind } from './wind'
 
 export type Category = 'tee' | 'approach' | 'recovery' | 'around_green'
@@ -50,8 +51,8 @@ export const MAX_HOLE_STROKES = 10
 /** Inside this distance to the pin (off the green) a shot is short game. */
 export const AROUND_GREEN_YDS = 50
 export const WORST_COUNT = 5
-/** Below this decision cost (strokes) a play counts as the best one: no feedback "cost", not listed as worst. */
-export const BEST_PLAY_COST = 0.05
+
+export { BEST_PLAY_COST } from './confidence'
 
 export function categorize(hole: Hole, ball: BallState, lineBlockedToPin: boolean, isFirstShot: boolean): Category {
   if (isFirstShot && hole.par !== 3) return 'tee'
@@ -148,7 +149,7 @@ export function summarize(state: RoundState, course: Course): RoundSummary {
   }
 
   const worst = state.shots
-    .filter(r => r.grade.decisionCost >= BEST_PLAY_COST)
+    .filter(r => isMistake(r.grade))
     .sort((a, b) => b.grade.decisionCost - a.grade.decisionCost) // Array.sort is stable
     .slice(0, WORST_COUNT)
 
