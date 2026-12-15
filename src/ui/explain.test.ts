@@ -173,6 +173,24 @@ describe('explainDecision wording', () => {
   })
 })
 
+describe('explainDecision rulings', () => {
+  it('keeps trouble ahead of a huge distance gap', () => {
+    const e = explain(lost({ leftYds: 20 }, { trees: 0.5, leftYds: 135 }))
+    expect(e.factor).toBe('trouble')
+  })
+  it('names a colliding play "the other play" in the reason, with no yardage suffix', () => {
+    const best = play(AT_PIN, out())
+    const twin = play({ ...AT_PIN }, out({ penalty: 0.3 }), 3.4)
+    const g: ShotGrade = { chosen: twin, best, top3: [best, twin], decisionCost: 0.4, execution: 0, gapSE: 0.05 }
+    const e = explain(g)
+    expect(e.reason).toBe('Your play found water or out of bounds about 3 in 10 times; the other play, never.')
+    expect(e.headline).toContain('leaves')
+    const w = won({}, { penalty: 0.3 })
+    w.runnerUp = play({ ...AT_PIN }, out({ penalty: 0.3 }), 3.4)
+    expect(explain(w).reason).toBe('The other play found water or out of bounds about 3 in 10 times; your play, never.')
+  })
+})
+
 describe('takeaways', () => {
   it('uses the category entry when there is one', () => {
     expect(explain(lost({}, { penalty: 0.3 }), 'tee').takeaway).toBe(TAKEAWAYS['tee:penalty'])

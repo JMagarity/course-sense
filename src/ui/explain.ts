@@ -3,7 +3,7 @@ import type { OptionEval, Outcome, ShotGrade } from '../engine/evaluate'
 import type { Category } from '../engine/round'
 import type { Hole, Vec2 } from '../engine/types'
 import { confidence, type Confidence } from '../engine/confidence'
-import { describeShots, fmtSG } from './format'
+import { describeShot, describeShots, fmtSG } from './format'
 
 export type Factor = 'penalty' | 'trouble' | 'green' | 'distance' | 'mishit' | 'treeHit'
 export type Explanation = {
@@ -21,6 +21,8 @@ const THRESHOLD: Record<Factor, number> = {
 /** Tie order: the first factor listed wins equal scores. */
 /** Slack so a difference exactly at its threshold is not lost to float error (0.35 - 0.25 < 0.1). */
 const EPS = 1e-9
+/** A factor's score is capped here, so among clearly mattering factors the tie order decides, not the raw size. */
+const MAX_FACTOR_SCORE = 3
 const FACTOR_ORDER: Factor[] = ['penalty', 'trouble', 'green', 'distance', 'mishit', 'treeHit']
 
 export const TAKEAWAYS: Record<Factor, string> & Partial<Record<`${Category}:${Factor}`, string>> = {
@@ -78,7 +80,7 @@ function pickFactor(b: Outcome, w: Outcome, category: Category | undefined): Fac
   for (const f of FACTOR_ORDER) {
     const diff = d[f]
     if (diff === undefined) continue
-    const score = diff / THRESHOLD[f]
+    const score = Math.min(diff / THRESHOLD[f], MAX_FACTOR_SCORE)
     if (best === null ? score >= bestScore : score > bestScore + EPS) { best = f; bestScore = score }
   }
   return best
@@ -115,8 +117,12 @@ export function explainDecision(grade: ShotGrade, category: Category | undefined
   const label = confidence(gap, se)
   const factor = pickFactor(better.outcome, worse.outcome, category)
   // In reasons the chosen play is "your play"; the other keeps its name.
-  const B = yoursWorse ? bName : 'your play'
-  const W = yoursWorse ? 'your play' : wName
+  // Reasons use plain names (no yardage suffix, which would contradict averaged yards); a twin is "the other play".
+  const plain = describeShot((yoursWorse ? better : worse).shot, hole, from)
+  const yours = describeShot(grade.chosen.shot, hole, from)
+  const otherName = plain === yours ? 'the other play' : plain
+  const B = yoursWorse ? otherName : 'your play'
+  const W = yoursWorse ? 'your play' : otherName
 
   let headline: string
   if (yoursWorse) {
