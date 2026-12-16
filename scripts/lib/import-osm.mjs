@@ -5,22 +5,28 @@ import { makeProjection, holeFrame } from './geo.mjs'
 import { ORDER, round1, inside, signedArea, area, clipRect } from './polygon.mjs'
 import { applyRules } from './rules.mjs'
 import { parseOsm, assemble, surfaceOf } from './osm-parse.mjs'
+import { applyEdits } from './edits.mjs'
 
 /** A reason the map cannot become a playable course; `message` is the report line. */
 export class ImportStop extends Error {}
 
 /**
  * @param {string} xml the api/0.6/map download
- * @param {{ name: string, slug: string, pars?: Record<number, number>, rules?: object }} opts `pars` from the
- *   command line win over `rules.pars`, which win over the map's par tags; `slug` names the course in messages.
+ * @param {{ name: string, slug: string, pars?: Record<number, number>, rules?: object, edits?: object }} opts `pars`
+ *   from the command line win over a drawn hole line's par (edits.json), which wins over `rules.pars`, which win over
+ *   the map's par tags; `slug` names the course in messages. `edits` (validated, from scripts/lib/edits.mjs) are
+ *   applied to the map before anything else; facts then carry `editsApplied` and the edits' notes.
  * @returns {{ course: object, facts: { found: number[], missing: number[], duplicates: number[], outOfRange: string[],
  *   parSource: Record<number, 'command' | 'rules' | 'map' | 'guess'>, notes: string[] } }}
  */
-export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
-  const rulePars = Object.fromEntries(Object.entries(rules.pars ?? {}).map(([k, v]) => [+k, +v]))
+export function importOsm(xml, { name, pars: cliPars = {}, rules = {}, edits }) {
+  const drawnPars = Object.fromEntries((edits?.holeLines ?? []).filter(l => l.par).map(l => [l.hole, l.par]))
+  const rulePars = { ...Object.fromEntries(Object.entries(rules.pars ?? {}).map(([k, v]) => [+k, +v])), ...drawnPars }
   const pars = { ...rulePars, ...cliPars }
   // ---- parse ----
-  const { nodes, ways, relations } = parseOsm(xml)
+  let parsed = parseOsm(xml), editsApplied, editNotes = []
+  if (edits) ({ parsed, applied: editsApplied, notes: editNotes } = applyEdits(parsed, edits))
+  const { nodes, ways, relations } = parsed
 
   // ---- projection: local yards around the course's middle ----
   // The course's boundary: of the golf-course outlines in the download (plain ways, or multipolygon relations with
@@ -88,7 +94,7 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
   const parSource = {}
   const holes = []
   const centrelines = {} // each hole's mapped line in the course frame (tee, line, green): what rules measure between
-  const notes = []
+  const notes = [...editNotes]
   for (const line of holeLines.sort((a, b) => +a.tags.ref - +b.tags.ref)) {
     const number = +line.tags.ref
     const pts = ringOf(line.nds)
@@ -151,5 +157,5 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
   applyRules(holes, rules, { toXY, centrelines })
 
   const out = { name, source: 'OpenStreetMap', attribution: 'Data © OpenStreetMap contributors, ODbL 1.0', geo: { lat0, lon0 }, holes }
-  return { course: out, facts: { found, missing, duplicates, outOfRange, parSource, notes } }
+  return { course: out, facts: { found, missing, duplicates, outOfRange, parSource, notes, ...(edits ? { editsApplied } : {}) } }
 }
