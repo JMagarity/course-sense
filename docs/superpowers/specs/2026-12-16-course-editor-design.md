@@ -1,6 +1,6 @@
 # Course editor (draw-and-confirm) — design
 
-Status: draft for approval, 2026-12-16. Research behind it: `2026-12-16-hole-finding-findings.md`.
+Status: approved 2026-12-16 (Joey). Plan: `docs/superpowers/plans/2026-12-16-course-editor.md`. Research behind it: `2026-12-16-hole-finding-findings.md`.
 
 ## Why
 
