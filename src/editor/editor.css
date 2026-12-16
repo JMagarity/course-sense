@@ -1,0 +1,35 @@
+/* The course editor (local tool). */
+body { margin: 0; font: 14px system-ui, sans-serif; background: #1d2a1f; color: #eef2ea; }
+.editor { display: flex; height: 100vh; }
+.editor main { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.tools { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; background: #142016; }
+.tools button, .panel button, .ask button { background: #2c3e2f; color: inherit; border: 1px solid #4b6650; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+.tools button.on { background: #e8c547; color: #1d2a1f; border-color: #e8c547; }
+.map { flex: 1; width: 100%; background: #31452f; touch-action: none; }
+/* Line widths in screen pixels at any zoom (the map's units are yards). */
+.map polyline, .map polygon, .map circle { vector-effect: non-scaling-stroke; }
+.map.tool-holeLine, .map.tool-boundary, .map.tool-tee, .map.tool-green, .map.tool-bunker, .map.tool-water, .map.tool-fairway, .map.tool-trees { cursor: crosshair; }
+.map .area { fill-opacity: 0.45; stroke: #0008; stroke-width: 0.6; }
+.map .area.drawn { fill-opacity: 0.6; stroke: #fff; stroke-width: 1; }
+.map .boundary { fill: none; stroke: #ff8a3d; stroke-width: 2; stroke-dasharray: 8 4; }
+.map .hole-line polyline { fill: none; stroke: #fff; stroke-width: 2; }
+.map .hole-line.drawn polyline { stroke: #e8c547; stroke-width: 3; }
+.map .hole-line text { fill: #fff; font-weight: 700; text-anchor: middle; paint-order: stroke; stroke: #000; stroke-width: 0.15em; }
+.map .hidden, .map [data-hidden='true'] { opacity: 0.35; }
+.map [data-hidden='true'] polyline, .map .area[data-hidden='true'] { stroke: #ff4d4d; stroke-dasharray: 4 4; }
+.map .draft { fill: none; stroke: #e8c547; stroke-width: 2; stroke-dasharray: 6 3; }
+.map .handle { fill: #e8c547; stroke: #000; stroke-width: 0.5; cursor: grab; }
+.map.tool-hide g, .map.tool-hide polygon, .map.tool-renumber g { cursor: pointer; }
+.credit { position: absolute; right: 8px; bottom: 6px; font-size: 11px; background: #0009; padding: 2px 6px; border-radius: 3px; }
+.ask { position: absolute; left: 50%; top: 60px; transform: translateX(-50%); background: #142016; border: 1px solid #e8c547; border-radius: 6px; padding: 10px; display: flex; gap: 8px; align-items: center; }
+.ask input { width: 4em; }
+.panel { width: 320px; overflow-y: auto; padding: 10px 14px; background: #142016; border-left: 1px solid #2c3e2f; }
+.panel h1 { font-size: 17px; margin: 4px 0 10px; }
+.holes { list-style: none; padding: 0; margin: 0 0 10px; font-family: ui-monospace, monospace; font-size: 13px; }
+.holes .missing { color: #ff9f6e; } .holes .problem { color: #ffd35c; }
+.buttons { display: flex; gap: 8px; align-items: center; }
+.unsaved { color: #ffd35c; font-size: 12px; }
+.pass { color: #7fe08a; font-weight: 700; } .stop { color: #ff7a6e; font-weight: 700; }
+.stops li, .flags li { margin: 2px 0; } .flags { color: #c9d4c4; }
+.error { color: #ff7a6e; }
+.saved code { display: block; margin-top: 4px; padding: 4px; background: #0006; user-select: all; }

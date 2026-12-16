@@ -1,0 +1,120 @@
+// The course editor page (local only; served by scripts/edit-course.mjs, not part of the app or its deploy).
+import { useCallback, useEffect, useReducer, useState } from 'react'
+import { MapView, type Tool } from './MapView'
+import { HolePanel, type CheckResult } from './HolePanel'
+import { initialState, reduce, editsToSave, type Action, type CourseData, type EditorState, type Edits } from './state'
+import './editor.css'
+
+const TOOLS: [Tool, string][] = [
+  ['pan', 'Pan'], ['holeLine', 'Hole line'], ['tee', 'Tee'], ['green', 'Green'], ['bunker', 'Bunker'], ['water', 'Water'],
+  ['fairway', 'Fairway'], ['trees', 'Trees'], ['boundary', 'Boundary'], ['hide', 'Hide'], ['renumber', 'Renumber'], ['move', 'Move points'],
+]
+const EMPTY: EditorState = { edits: { version: 1, holeLines: [], areas: [], hidden: [], renumber: [] }, draft: null, past: [], dirty: false }
+
+async function post<T>(url: string, edits: Edits): Promise<T> {
+  const res = await fetch(url, { method: 'POST', body: JSON.stringify(edits) })
+  const body = await res.json()
+  if (!res.ok) throw new Error(body.error ?? res.statusText)
+  return body as T
+}
+
+export function App() {
+  const [course, setCourse] = useState<CourseData | null>(null)
+  const [state, dispatchTo] = useReducer((s: EditorState, a: { course: CourseData; action: Action } | { init: CourseData }) =>
+    ('init' in a ? initialState(a.init) : reduce(s, a.action, a.course)), EMPTY)
+  const [tool, setTool] = useState<Tool>('pan')
+  const [check, setCheck] = useState<CheckResult | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [savedCommand, setSavedCommand] = useState<string | null>(null)
+  const [asking, setAsking] = useState<{ kind: 'holeLine' } | { kind: 'renumber'; id: string } | null>(null)
+  const [hole, setHole] = useState('')
+  const [par, setPar] = useState('')
+
+  const dispatch = useCallback((action: Action) => { if (course) dispatchTo({ course, action }) }, [course])
+
+  const runCheck = useCallback(async (edits: Edits) => {
+    setChecking(true)
+    try { setCheck(await post<CheckResult>('/api/check', edits)); setError(null) } catch (e) { setError((e as Error).message) } finally { setChecking(false) }
+  }, [])
+
+  useEffect(() => {
+    void (async () => {
+      const c = (await (await fetch('/api/course')).json()) as CourseData
+      setCourse(c)
+      dispatchTo({ init: c })
+      await runCheck(c.edits)
+    })()
+  }, [runCheck])
+
+  useEffect(() => {
+    const keys = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { dispatch({ type: 'cancelDraft' }); setAsking(null) }
+      if (e.key === 'z' && (e.ctrlKey || e.metaKey)) dispatch({ type: 'undo' })
+    }
+    const leave = (e: BeforeUnloadEvent) => { if (state.dirty) e.preventDefault() }
+    window.addEventListener('keydown', keys)
+    window.addEventListener('beforeunload', leave)
+    return () => { window.removeEventListener('keydown', keys); window.removeEventListener('beforeunload', leave) }
+  }, [dispatch, state.dirty])
+
+  if (!course) return <p className="loading">Loading…</p>
+
+  const pick = (t: Tool) => {
+    setTool(t)
+    setAsking(null)
+    if (t === 'holeLine' || t === 'boundary' || ['tee', 'green', 'bunker', 'water', 'fairway', 'trees'].includes(t)) {
+      dispatch({ type: 'startDraft', kind: t as never })
+    } else dispatch({ type: 'cancelDraft' })
+  }
+  const finish = () => {
+    if (tool === 'holeLine') { if ((state.draft?.points.length ?? 0) >= 2) { setHole(''); setPar(''); setAsking({ kind: 'holeLine' }) } return }
+    dispatch({ type: 'finishArea' })
+    dispatch({ type: 'startDraft', kind: tool as never })
+  }
+  const onItem = (id: string) => {
+    if (tool === 'hide') dispatch({ type: 'toggleHidden', id })
+    if (tool === 'renumber' && id.startsWith('way/')) { setHole(''); setAsking({ kind: 'renumber', id }) }
+  }
+  const answer = () => {
+    const n = Number(hole)
+    if (!Number.isInteger(n) || n < 1 || n > 18 || !asking) return
+    if (asking.kind === 'holeLine') {
+      const p = Number(par)
+      dispatch({ type: 'finishHoleLine', hole: n, ...([3, 4, 5].includes(p) ? { par: p } : {}) })
+      dispatch({ type: 'startDraft', kind: 'holeLine' })
+    } else dispatch({ type: 'renumber', id: asking.id, hole: n })
+    setAsking(null)
+  }
+  const save = async () => {
+    try {
+      await post('/api/save', editsToSave(state))
+      dispatch({ type: 'saved' })
+      setSavedCommand(`npm run add-course -- --slug ${course.slug} --yes "${course.name}"`)
+      setError(null)
+    } catch (e) { setError((e as Error).message) }
+  }
+
+  return (
+    <div className="editor">
+      <main>
+        <nav className="tools">
+          {TOOLS.map(([t, label]) => <button key={t} className={t === tool ? 'on' : ''} onClick={() => pick(t)}>{label}</button>)}
+        </nav>
+        <MapView course={course} state={state} tool={tool} onPoint={point => dispatch({ type: 'addPoint', point })} onFinish={finish}
+          onItem={onItem} onMove={(target, index, point, to) => dispatch({ type: 'movePoint', target, index, point, to })} />
+        {course.imagery && <span className="credit">Imagery: USDA NAIP</span>}
+        {asking && (
+          <form className="ask" onSubmit={e => { e.preventDefault(); answer() }}>
+            <label>Hole <input type="number" min={1} max={18} value={hole} onChange={e => setHole(e.target.value)} autoFocus /></label>
+            {asking.kind === 'holeLine' && <label>Par <input type="number" min={3} max={5} value={par} onChange={e => setPar(e.target.value)} /></label>}
+            <button type="submit">OK</button>
+            <button type="button" onClick={() => setAsking(null)}>Cancel</button>
+          </form>
+        )}
+      </main>
+      <HolePanel name={course.name} check={check} checking={checking} dirty={state.dirty} savedCommand={savedCommand} error={error}
+        onCheck={() => runCheck(editsToSave(state))} onSave={save} />
+    </div>
+  )
+}

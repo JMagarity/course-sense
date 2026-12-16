@@ -153,7 +153,7 @@ async function main(argv) {
   name ??= fs.existsSync(appCourse) ? JSON.parse(fs.readFileSync(appCourse, 'utf8')).name : slug
   const server = await createEditorServer({ root, slug, name })
   await listenEditor(server, port)
-  console.log(`Course editor: http://localhost:${port}/  (${name})`)
+  console.log(`Course editor: http://127.0.0.1:${port}/  (${name})`)
   console.log(`After saving, import it with: npm run add-course -- --slug ${slug} --yes "${name}"`)
   return 0
 }

@@ -8,21 +8,23 @@ export const NAIP_URL = 'https://imagery.nationalmap.gov/arcgis/rest/services/US
 
 /**
  * The aerial image for a lon/lat box, written as `<cacheBase>.jpg` with `<cacheBase>.json` ({ bbox, width, height }).
- * Pixels are linear in lon/lat (imageSR 4326) and the size keeps the ground's proportions; the longer side is maxPx.
+ * Pixels are linear in lon/lat (imageSR 4326). The size keeps the box's proportions in degrees, not on the ground:
+ * the service keeps its pixels square in degrees and would widen the box to fit any other size. The page stretches
+ * the image to the box's ground size. The longer side is maxPx.
  * Null, with nothing written, when the service fails, hangs past timeoutMs, or answers with something not an image.
  * @param {[number, number, number, number]} bbox minLon, minLat, maxLon, maxLat
  * @returns {Promise<{ file: string, bbox: number[], width: number, height: number } | null>}
  */
-export async function fetchNaip(bbox, cacheBase, { fetchFn = fetch, timeoutMs = 20000, maxPx = 4000 } = {}) {
+export async function fetchNaip(bbox, cacheBase, { fetchFn = fetch, timeoutMs = 45000, maxPx = 2500 } = {}) {
   const file = `${cacheBase}.jpg`, meta = `${cacheBase}.json`
   if (fs.existsSync(file) && fs.existsSync(meta)) {
     const m = JSON.parse(fs.readFileSync(meta, 'utf8'))
     if (JSON.stringify(m.bbox) === JSON.stringify(bbox)) return { file, ...m }
   }
   const [minLon, minLat, maxLon, maxLat] = bbox
-  const ground = (maxLon - minLon) * Math.cos(((minLat + maxLat) / 2) * Math.PI / 180) / (maxLat - minLat)
-  const width = ground >= 1 ? maxPx : Math.round(maxPx * ground)
-  const height = ground >= 1 ? Math.round(maxPx / ground) : maxPx
+  const degrees = (maxLon - minLon) / (maxLat - minLat)
+  const width = degrees >= 1 ? maxPx : Math.round(maxPx * degrees)
+  const height = degrees >= 1 ? Math.round(maxPx / degrees) : maxPx
   const url = new URL(NAIP_URL)
   for (const [k, v] of Object.entries({ bbox: bbox.join(','), bboxSR: '4326', imageSR: '4326', size: `${width},${height}`, format: 'jpg', f: 'image' })) {
     url.searchParams.set(k, v)
