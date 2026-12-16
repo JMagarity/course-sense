@@ -4,6 +4,7 @@
 import { makeProjection, holeFrame } from './geo.mjs'
 import { ORDER, round1, inside, signedArea, area, clipRect } from './polygon.mjs'
 import { applyRules } from './rules.mjs'
+import { parseOsm, assemble, surfaceOf } from './osm-parse.mjs'
 
 /** A reason the map cannot become a playable course; `message` is the report line. */
 export class ImportStop extends Error {}
@@ -19,18 +20,7 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
   const rulePars = Object.fromEntries(Object.entries(rules.pars ?? {}).map(([k, v]) => [+k, +v]))
   const pars = { ...rulePars, ...cliPars }
   // ---- parse ----
-  const tagsOf = body => Object.fromEntries([...body.matchAll(/<tag k="([^"]+)" v="([^"]*)"/g)].map(m => [m[1], m[2]]))
-  const nodes = new Map()
-  for (const m of xml.matchAll(/<node id="(\d+)"[^>]*?lat="([-\d.]+)" lon="([-\d.]+)"/g)) nodes.set(m[1], { lat: +m[2], lon: +m[3] })
-  const ways = new Map()
-  for (const m of xml.matchAll(/<way id="(\d+)"[^>]*>([\s\S]*?)<\/way>/g)) {
-    ways.set(m[1], { id: m[1], nds: [...m[2].matchAll(/<nd ref="(\d+)"/g)].map(x => x[1]), tags: tagsOf(m[2]) })
-  }
-  const relations = []
-  for (const m of xml.matchAll(/<relation id="(\d+)"[^>]*>([\s\S]*?)<\/relation>/g)) {
-    const members = [...m[2].matchAll(/<member type="way" ref="(\d+)" role="([^"]*)"/g)].map(x => ({ ref: x[1], role: x[2] }))
-    relations.push({ id: m[1], members, tags: tagsOf(m[2]) })
-  }
+  const { nodes, ways, relations } = parseOsm(xml)
 
   // ---- projection: local yards around the course's middle ----
   // The course's boundary: of the golf-course outlines in the download (plain ways, or multipolygon relations with
@@ -56,41 +46,6 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
   const lon0 = cLL.reduce((s, p) => s + p.lon, 0) / cLL.length
   const { toXY } = makeProjection(lat0, lon0)
   const ringOf = ids => ids.map(id => nodes.get(id)).filter(Boolean).map(toXY)
-
-  /** Joins way node lists that share end nodes into closed rings (multipolygon outers). */
-  function assemble(lists) {
-    const open = lists.map(l => [...l])
-    const rings = []
-    while (open.length) {
-      let cur = open.shift()
-      let grew = true
-      while (cur[0] !== cur[cur.length - 1] && grew) {
-        grew = false
-        for (let i = 0; i < open.length; i++) {
-          const o = open[i], end = cur[cur.length - 1]
-          if (o[0] === end) cur = cur.concat(o.slice(1))
-          else if (o[o.length - 1] === end) cur = cur.concat([...o].reverse().slice(1))
-          else continue
-          open.splice(i, 1)
-          grew = true
-          break
-        }
-      }
-      if (cur[0] === cur[cur.length - 1]) rings.push(cur)
-    }
-    return rings
-  }
-
-  function surfaceOf(t) {
-    if (t.golf === 'green') return 'green'
-    if (t.golf === 'tee') return 'tee'
-    if (t.golf === 'fairway') return 'fairway'
-    if (t.golf === 'bunker' || t.natural === 'sand') return 'bunker'
-    if (t.golf === 'water_hazard' || t.golf === 'lateral_water_hazard' || t.natural === 'water') return 'water'
-    if (t.natural === 'wood' || t.landuse === 'forest') return 'trees'
-    if (t.golf === 'rough') return 'rough'
-    return null
-  }
 
   const features = []
   const usedAsOuter = new Set()
@@ -194,7 +149,6 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
   }
 
   applyRules(holes, rules, { toXY, centrelines })
-
 
   const out = { name, source: 'OpenStreetMap', attribution: 'Data © OpenStreetMap contributors, ODbL 1.0', geo: { lat0, lon0 }, holes }
   return { course: out, facts: { found, missing, duplicates, outOfRange, parSource, notes } }
