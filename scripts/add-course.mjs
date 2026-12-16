@@ -3,8 +3,8 @@
 //   npm run add-course -- "Commonwealth National Golf Club, Horsham PA"
 //
 // Finds the course with OpenStreetMap's place search, downloads its map (kept in courses/<slug>/map.osm and
-// reused on later runs), imports it with courses/<slug>/rules.json, adds USGS elevation and lidar trees,
-// checks it with the app's own course checks, and prints a report card (also saved as
+// reused on later runs), imports it with courses/<slug>/rules.json and edits.json (the course editor's), adds
+// USGS elevation and lidar trees, checks it with the app's own course checks, and prints a report card (also saved as
 // courses/<slug>/report.txt). Only a course that passes is copied into src/course/, where the app picks it up.
 //
 // Options: --bbox minLon,minLat,maxLon,maxLat (skip the search) · --name "<name>" · --slug <slug> ·
@@ -17,6 +17,7 @@ import { searchCourses, downloadMap, padBbox, bboxTooBig, parseBbox, slugFor } f
 import { importOsm, ImportStop } from './lib/import-osm.mjs'
 import { addTerrain } from './lib/add-terrain.mjs'
 import { loadRules } from './lib/rules.mjs'
+import { loadEdits } from './lib/edits.mjs'
 import { judgeCourse, formatReport } from './lib/course-report.mjs'
 import { writeCourseIndex } from './lib/course-index.mjs'
 
@@ -133,6 +134,7 @@ export async function run(argv, deps = {}) {
 
     // Import, then check before spending a download on terrain.
     const rules = loadRules(path.join(folder, 'rules.json'))
+    const edits = loadEdits(path.join(folder, 'edits.json'), `courses/${slug}/edits.json`) ?? undefined
     const report = (course, judgement, importFacts, terrainFacts, sizes) => {
       const text = formatReport(course, judgement, importFacts, terrainFacts, sizes)
       fs.mkdirSync(folder, { recursive: true })
@@ -141,7 +143,7 @@ export async function run(argv, deps = {}) {
     }
     let imported
     try {
-      imported = importOsm(fs.readFileSync(mapFile, 'utf8'), { name, slug, pars: cliPars, rules })
+      imported = importOsm(fs.readFileSync(mapFile, 'utf8'), { name, slug, pars: cliPars, rules, edits })
     } catch (e) {
       if (!(e instanceof ImportStop)) throw e
       const text = `${name}${found?.location ? ` — ${found.location}` : ''}`.padEnd(56) + ' STOP\n' + `  Stops      ${e.message}\n`

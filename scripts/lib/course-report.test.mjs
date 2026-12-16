@@ -105,4 +105,13 @@ describe('judgeCourse', () => {
     expect(report).toContain('Trees      not checked (the import stopped first)')
     expect(j.flags).not.toContain('trees from the map only (no lidar covers the course)')
   })
+
+  it('the report has an Edits row only when the course has an edits file', () => {
+    const j = judge()
+    const sizes = { courseBytes: 1000, terrainBytes: 0 }
+    expect(formatReport(real(), j, importFacts(), terrainFacts(), sizes)).not.toMatch(/Edits/)
+    const withEdits = formatReport(real(), j, importFacts({ editsApplied: 12 }), terrainFacts(), sizes)
+    expect(withEdits).toContain('\n  Edits      12 from courses/commonwealth/edits.json\n')
+    expect(withEdits.split('\n').findIndex(l => l.startsWith('  Edits'))).toBe(withEdits.split('\n').findIndex(l => l.startsWith('  Par')) + 1)
+  })
 })

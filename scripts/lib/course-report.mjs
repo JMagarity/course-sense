@@ -73,6 +73,7 @@ export function formatReport(course, judgement, i, t, sizes) {
   const by = src => Object.values(i.parSource).filter(s => s === src).length
   const par = holes.reduce((s, h) => s + h.par, 0)
   lines.push(row('Par', `${par}  (map: ${by('map')} holes · rules.json: ${by('rules')} · command line: ${by('command')} · guessed: ${by('guess')})`))
+  if (i.editsApplied !== undefined) lines.push(row('Edits', `${i.editsApplied} from courses/${course.slug}/edits.json`))
   const badLength = holes.filter(h => judgement.stops.some(s => s.startsWith(`Hole ${h.number}: length`))).map(h => h.number)
   lines.push(row('Lengths', badLength.length ? `out of range for their par on holes ${badLength.join(', ')}` : 'all within range for their par'))
   const count = s => holes.filter(h => h.areas.some(a => a.surface === s)).length
