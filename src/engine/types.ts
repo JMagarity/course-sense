@@ -45,6 +45,10 @@ export type Hole = {
 
 export type Course = {
   name: string
+  /** Real courses: the folder and file name the import used (courses/<slug>/, src/course/<slug>.json). */
+  slug?: string
+  /** Real courses: where the course is, e.g. "Horsham, PA" (from the place search). */
+  location?: string
   holes: Hole[]
   /** Where a real course's data came from (e.g. 'OpenStreetMap'); absent on authored courses. */
   source?: string
