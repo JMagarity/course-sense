@@ -148,6 +148,16 @@ describe('summarize', () => {
     expect(sum.byCategory.approach).toBeCloseTo(-0.34)
   })
 
+  it('leaves a new-grade shot within the noise out of worst but still subtracts its cost', () => {
+    let s = newRound(course, profile, 1)
+    const noisy: ShotGrade = { ...grade(0.1), gapSE: 0.06 }
+    s = applyShot(s, course, rec(s, result(), noisy, 'approach'))
+    const sum = summarize(s, course)
+    expect(sum.worst).toEqual([])
+    expect(sum.sgDecision).toBeCloseTo(-0.1)
+    expect(sum.byCategory.approach).toBeCloseTo(-0.1)
+  })
+
   it('has all four category keys even with no shots, and zero score', () => {
     const sum = summarize(newRound(course, profile, 1), course)
     expect(sum.byCategory).toEqual({ tee: 0, approach: 0, recovery: 0, around_green: 0 })

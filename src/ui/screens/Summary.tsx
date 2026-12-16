@@ -79,7 +79,7 @@ export function Summary({ round, course, onDone }: Props) {
       <hr />
       <h2>Costliest decisions</h2>
       {summary.worst.length === 0
-        ? <p className="muted">No shots were graded.</p>
+        ? <p className="muted">No costly decisions this round.</p>
         : (
           <ul className="plain rules" aria-label="Costliest decisions">
             {summary.worst.map((r, i) => {

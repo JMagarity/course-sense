@@ -18,7 +18,7 @@ const chip = opt({ club: 'SW', swing: 'chip', aim: hole.pin }, 2.4)
  * before - (1 + penalty + after), and execution chosen.value - (1 + penalty + after).
  */
 function rec(chosen: OptionEval, best: OptionEval, before: number, after: number,
-  o: { penalty?: number; putts?: number; events?: ShotEvent[]; legacy?: boolean } = {}): ShotRecord {
+  o: { penalty?: number; putts?: number; events?: ShotEvent[]; legacy?: boolean; gapSE?: number } = {}): ShotRecord {
   const penalty = o.penalty ?? 0
   const strokesGained = before - (1 + penalty + after)
   return {
@@ -26,7 +26,7 @@ function rec(chosen: OptionEval, best: OptionEval, before: number, after: number
     result: { end: OPEN_FAIRWAY_BALL, penalty, carryPoint: hole.pin, rest: hole.pin, path: [], events: o.events ?? [], putts: o.putts },
     grade: {
       chosen, best, top3: [best], decisionCost: Math.max(0, chosen.value - best.value),
-      execution: chosen.value - (1 + penalty + after), ...(o.legacy ? {} : { strokesGained }),
+      execution: chosen.value - (1 + penalty + after), ...(o.gapSE !== undefined ? { gapSE: o.gapSE } : {}), ...(o.legacy ? {} : { strokesGained }),
     },
   }
 }
@@ -66,6 +66,12 @@ describe('strokeRows', () => {
     expect(total).toBeCloseTo(5.0 - 10)
   })
 
+  it('gives best: null for a new-grade shot whose cost is within the noise', () => {
+    const r = rec(five, punch, 5.0, 3.4)
+    r.grade = { ...r.grade, decisionCost: 0.1, gapSE: 0.06 }
+    expect(strokeRows([r], hole).rows[0].best).toBeNull()
+  })
+
   it('has no putts row when the hole ended without putting, and no total for a legacy shot', () => {
     const { putts, total } = strokeRows([rec(five, punch, 5.0, 3.4, { legacy: true })], hole)
     expect(putts).toBeNull()
@@ -89,6 +95,14 @@ describe('HoleStrokes', () => {
     expect(within(items[1]).getByText('+0.60')).toBeTruthy()
     expect(within(items[2]).getByText('Putts: 2 (1.8 expected)')).toBeTruthy()
     expect(within(items[2]).getByText('−0.20')).toBeTruthy()
+  })
+
+  it('reads "Good play ✓" for a play costing 0.05 or more that is within the noise, "Best play ✓" otherwise', () => {
+    const slightlyWorse = opt(chip.shot, chip.value + 0.1)
+    render(<HoleStrokes records={[rec(slightlyWorse, chip, 3.4, 1.8, { gapSE: 1 }), rec(chip, chip, 3.4, 1.8, { gapSE: 0 })]} hole={hole} />)
+    const items = within(screen.getByRole('list', { name: 'Strokes' })).getAllByRole('listitem')
+    expect(within(items[0]).getByText('Good play ✓')).toBeTruthy()
+    expect(within(items[1]).getByText('Best play ✓')).toBeTruthy()
   })
 
   it('shows – and the best play without numbers for a shot saved before strokes gained', () => {

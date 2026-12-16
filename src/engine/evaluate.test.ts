@@ -1,13 +1,17 @@
 import { describe, it, expect } from 'vitest'
-import { bestOption, evaluateOption, gradeShot } from './evaluate'
+import { bestOption, evaluateOption, gradeShot, pairedSE, RUNNER_UP_AIM_YDS } from './evaluate'
 import { buildValueGrid, valueAt } from './valueGrid'
 import { candidateOptions } from './options'
 import { buildBag } from './player'
 import { simulateShot, type SimContext } from './shot'
 import { makeRng } from './rng'
-import type { BallState, ClubId, Hole } from './types'
-import { openFairwayHole, OPEN_FAIRWAY_BALL, deepRoughTreesHole, DEEP_ROUGH_TREES_BALL } from '../course/fixtures'
+import type { BallState, ClubId, Hole, ShotInput } from './types'
+import {
+  openFairwayHole, OPEN_FAIRWAY_BALL, deepRoughTreesHole, DEEP_ROUGH_TREES_BALL, deepRoughForestHole, DEEP_ROUGH_FOREST_BALL,
+  tightObTeeHole, TIGHT_OB_TEE_BALL, parFiveOverWaterHole, PAR_FIVE_WATER_BALL, waterRightGreenHole, WATER_RIGHT_GREEN_BALL,
+} from '../course/fixtures'
 import { loadCourse } from '../course/course'
+import { dist } from './geometry'
 
 const ALL: ClubId[] = ['D', '3W', '5W', '4i', '5i', '6i', '7i', '8i', '9i', 'PW', 'GW', 'SW', 'LW', 'P']
 const ctxFor = (hole: Hole, handicap: number): SimContext =>
@@ -33,6 +37,54 @@ describe('evaluateOption', () => {
     const a = evaluateOption(ctx, grid, OPEN_FAIRWAY_BALL, shot, 100, makeRng(11))
     const b = evaluateOption(ctx, grid, OPEN_FAIRWAY_BALL, shot, 100, makeRng(11))
     expect(a).toEqual(b)
+  })
+})
+
+describe('evaluateOption outcome tallies', () => {
+  const FIX: Array<[string, Hole, BallState]> = [
+    ['tightObTee', tightObTeeHole, TIGHT_OB_TEE_BALL],
+    ['parFiveOverWater', parFiveOverWaterHole, PAR_FIVE_WATER_BALL],
+    ['waterRightGreen', waterRightGreenHole, WATER_RIGHT_GREEN_BALL],
+    ['deepRoughTrees', deepRoughTreesHole, DEEP_ROUGH_TREES_BALL],
+    ['deepRoughForest', deepRoughForestHole, DEEP_ROUGH_FOREST_BALL],
+    ['openFairway', openFairwayHole, OPEN_FAIRWAY_BALL],
+  ]
+
+  it('outcome shares add up to 1 and penalty equals pPenalty', () => {
+    for (const [name, hole, ball] of FIX) {
+      const ctx = ctxFor(hole, 12)
+      const grid = buildValueGrid(ctx, { seed: 1 })
+      const shot = candidateOptions(ctx, ball, grid)[0]
+      const e = evaluateOption(ctx, grid, ball, shot, 400, makeRng(3))
+      const o = e.outcome!
+      expect(o, name).toBeDefined()
+      const total = o.green + o.fairway + o.rough + o.deepRough + o.bunker + o.trees + o.penalty
+      expect(Math.abs(total - 1), name).toBeLessThan(1e-9)
+      expect(o.penalty, name).toBe(e.pPenalty)
+      expect(o.green, name).toBe(e.pGreen)
+    }
+  }, 60_000)
+
+  it('samples sink receives n values whose mean + 1 is value', () => {
+    const ctx = ctxFor(openFairwayHole, 12)
+    const grid = buildValueGrid(ctx, { seed: 1 })
+    const shot = candidateOptions(ctx, OPEN_FAIRWAY_BALL, grid)[0]
+    const samples: number[] = []
+    const e = evaluateOption(ctx, grid, OPEN_FAIRWAY_BALL, shot, 400, makeRng(3), samples)
+    expect(samples.length).toBe(400)
+    const mean = samples.reduce((a, b) => a + b, 0) / samples.length
+    expect(Math.abs(1 + mean - e.value)).toBeLessThan(1e-12)
+  })
+
+  it('tree hits and mishits count events', () => {
+    const ctx = ctxFor(deepRoughForestHole, 12)
+    const grid = buildValueGrid(ctx, { seed: 1 })
+    const shot = candidateOptions(ctx, DEEP_ROUGH_FOREST_BALL, grid)[0]
+    const o = evaluateOption(ctx, grid, DEEP_ROUGH_FOREST_BALL, shot, 400, makeRng(3)).outcome!
+    expect(o.treeHit).toBeGreaterThan(0)
+    expect(o.treeHit).toBeLessThanOrEqual(1)
+    expect(o.mishit).toBeGreaterThanOrEqual(0)
+    expect(o.mishit).toBeLessThanOrEqual(1)
   })
 })
 
@@ -121,6 +173,87 @@ describe('gradeShot', () => {
       ball = result.end
     }
     expect(sum).toBeCloseTo(start - strokes - valueAt(ogrid, octx, ball), 9)
+  })
+})
+
+describe('paired noise and the runner-up', () => {
+  const ctx = ctxFor(tightObTeeHole, 12)
+  const grid = buildValueGrid(ctx, { seed: 1 })
+  const ball = TIGHT_OB_TEE_BALL
+  const grade = (shot: ShotInput, n = 400) =>
+    gradeShot(ctx, grid, ball, shot, simulateShot(ctx, ball, shot, makeRng(99)), makeRng(7), n)
+  // Found by trying small offsets from the best aim (D at 0, 380): 3 yd right beats every finalist on these draws.
+  const CUSTOM: ShotInput = { club: 'D', swing: 'full', aim: { x: 3, y: 380 } }
+
+  it('pairedSE is 0 for identical samples and finite for odd n', () => {
+    const x = [3.1, 2.7, 4.2, 3.9, 3.3, 2.8]
+    expect(pairedSE(x, x)).toBe(0)
+    const odd = pairedSE([3.1, 2.7, 4.2, 3.9, 3.3], [3.0, 3.0, 3.5, 3.6, 4.4])
+    expect(Number.isFinite(odd)).toBe(true)
+    expect(odd).toBeGreaterThan(0)
+  })
+
+  it('pairedSE shrinks with more samples', () => {
+    // The two plays a production grade compares: a played candidate and the best one.
+    const g = grade(candidateOptions(ctx, ball, grid)[2])
+    const a = g.chosen.shot, b = g.best.shot
+    const se = (n: number) => {
+      const sa: number[] = [], sb: number[] = []
+      evaluateOption(ctx, grid, ball, a, n, makeRng(5), sa)
+      evaluateOption(ctx, grid, ball, b, n, makeRng(5), sb)
+      return pairedSE(sa, sb)
+    }
+    const se100 = se(100), se400 = se(400)
+    expect(se100).toBeGreaterThan(0)
+    expect(se400).toBeLessThan(se100)
+  })
+
+  it('gradeShot sets gapSE > 0 when the chosen play differs from the best', () => {
+    const g = grade(candidateOptions(ctx, ball, grid)[2])
+    expect(g.decisionCost).toBeGreaterThan(0)
+    expect(g.gapSE).toBeGreaterThan(0)
+    expect(Number.isFinite(g.gapSE)).toBe(true)
+  })
+
+  it('gradeShot gives a runner-up that differs from best by club, swing or >= 10 yd of aim', () => {
+    for (const k of [0, 2, 5]) {
+      const g = grade(candidateOptions(ctx, ball, grid)[k])
+      const r = g.runnerUp!
+      expect(r).toBeDefined()
+      const differs = r.shot.club !== g.best.shot.club || r.shot.swing !== g.best.shot.swing ||
+        dist(r.shot.aim, g.best.shot.aim) >= RUNNER_UP_AIM_YDS
+      expect(differs).toBe(true)
+      expect(g.runnerUpGap).toBe(r.value - g.best.value)
+      expect(g.runnerUpGap).toBeGreaterThanOrEqual(0)
+      expect(g.runnerUpSE).toBeGreaterThan(0)
+      expect(r.outcome).toBeDefined()
+    }
+  })
+
+  it('a chosen custom aim that beats every finalist still gets a runner-up', () => {
+    const g = grade(CUSTOM)
+    expect(g.decisionCost).toBe(0)
+    expect(g.best).toBe(g.chosen)
+    expect(g.gapSE).toBe(0)
+    expect(g.runnerUp).toBeDefined()
+    expect(g.runnerUp).not.toBe(g.chosen)
+    expect(g.runnerUpGap).toBe(g.runnerUp!.value - g.best.value)
+    expect(g.runnerUpSE).toBeGreaterThan(0)
+    expect(Number.isFinite(g.runnerUpSE)).toBe(true)
+  })
+
+  it('only chosen, best and runnerUp carry outcome; other top3 entries do not', () => {
+    for (const shot of [candidateOptions(ctx, ball, grid)[2], CUSTOM]) {
+      const g = grade(shot)
+      expect(g.chosen.outcome).toBeDefined()
+      expect(g.best.outcome).toBeDefined()
+      expect(g.runnerUp!.outcome).toBeDefined()
+      expect(g.top3.length).toBe(3)
+      for (const e of g.top3) {
+        if (e === g.chosen || e === g.best) expect(e.outcome).toBeDefined()
+        else expect(e.outcome).toBeUndefined()
+      }
+    }
   })
 })
 

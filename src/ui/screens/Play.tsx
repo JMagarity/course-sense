@@ -120,7 +120,7 @@ function describeEnd(record: ShotRecord, pin: Vec2): string {
 /** Default feedback: the card after each shot, or a note while the hole's feedback is held. */
 function defaultFeedback({ record, round, hold, course }: FeedbackSlotProps): ReactNode {
   if (hold) return <p className="muted">Feedback is held until the end of the hole.</p>
-  return <FeedbackCard grade={record.grade} hole={(course ?? loadCourse(round.courseName)).holes[record.hole]} from={record.from.pos} />
+  return <FeedbackCard grade={record.grade} hole={(course ?? loadCourse(round.courseName)).holes[record.hole]} from={record.from.pos} category={record.category} />
 }
 
 export function Play({ client, onExit, animate = true, renderFeedback = defaultFeedback, viewer: Viewer = LazyShotViewer, aimViewer: AimViewer = LazyAimView }: Props) {

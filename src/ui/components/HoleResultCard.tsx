@@ -51,7 +51,7 @@ export function HoleResultCard({ round, holeIndex, putts, last, onNext, course =
           <button type="button" className="link" aria-expanded={showLast} onClick={() => setShowLast(v => !v)}>
             {showLast ? 'Hide last shot' : 'Last shot in detail'}
           </button>
-          {showLast && <div className="result"><FeedbackCard grade={lastShot.grade} hole={hole} from={lastShot.from.pos} /></div>}
+          {showLast && <div className="result"><FeedbackCard grade={lastShot.grade} hole={hole} from={lastShot.from.pos} category={lastShot.category} /></div>}
         </>
       )}
       <hr />
