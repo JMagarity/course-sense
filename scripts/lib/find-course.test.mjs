@@ -48,6 +48,23 @@ describe('searchCourses', () => {
     expect(seen[0].url).toContain('format=jsonv2')
   })
 
+  it('a town the map does not file the course under: the name alone is searched next', async () => {
+    const mainland = { ...place('Mainland Golf Course', 'leisure', 'golf_course', '', 'PA', ['40.2454', '40.2556', '-75.3701', '-75.3595'], 7), osm_type: 'relation', address: { county: 'Montgomery County', 'ISO3166-2-lvl4': 'US-PA' } }
+    const seen = []
+    const fn = async url => { const q = new URL(url).searchParams.get('q'); seen.push(q); return { ok: true, status: 200, json: async () => (q === 'Mainland Golf Course' ? [mainland] : []) } }
+    const [c] = await searchCourses('Mainland Golf Course, Harleysville PA', fn, opts())
+    expect(seen).toEqual(['Mainland Golf Course, Harleysville PA', 'Mainland Golf Course'])
+    expect(c).toMatchObject({ name: 'Mainland Golf Course', location: 'Montgomery County, PA', osmType: 'relation' })
+  })
+
+  it('an empty answer is not cached, so a later search asks again', async () => {
+    const o = opts()
+    const { fn, seen } = fakeFetch([])
+    await searchCourses('Nowhere Links', fn, o)
+    await searchCourses('Nowhere Links', fn, o)
+    expect(seen).toHaveLength(2)
+  })
+
   it('a repeated search is answered from the cache', async () => {
     const o = opts()
     await searchCourses('Commonwealth National', fakeFetch([commonwealth]).fn, o)

@@ -193,5 +193,6 @@ export async function run(argv, deps = {}) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  run(process.argv.slice(2)).then(code => process.exit(code))
+  // exitCode, not process.exit(): exiting while a fetch connection is still closing crashes Node on Windows.
+  run(process.argv.slice(2)).then(code => { process.exitCode = code })
 }
