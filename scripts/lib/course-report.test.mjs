@@ -43,7 +43,7 @@ describe('judgeCourse', () => {
   it('with half the holes or more missing, the stops suggest the map box is wrong and --bbox', () => {
     const missing = nums.slice(6)
     const j = judge(real(), importFacts({ missing, found: nums.slice(0, 6) }))
-    expect(j.stops).toContain('12 holes missing: the map box may be too small or in the wrong place; give the course\'s box with --bbox minLon,minLat,maxLon,maxLat')
+    expect(j.stops).toContain('12 holes missing: either the course\'s holes are not drawn on OpenStreetMap yet, or the map box missed the course (give its box with --bbox minLon,minLat,maxLon,maxLat)')
     expect(judge(real(), importFacts({ missing: [18], found: nums.slice(0, 17) })).stops.join('\n')).not.toMatch(/--bbox/)
   })
 

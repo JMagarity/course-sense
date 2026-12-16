@@ -32,7 +32,7 @@ export function judgeCourse({ course, importFacts: i, terrainFacts: t, existing 
   const stops = [], flags = []
   for (const n of i.missing) stops.push(`hole ${n} has no tee-to-green line on the map`)
   // Most holes missing usually means the box missed the course (a search hit on the clubhouse), not a map gap.
-  if (i.missing.length >= 9) stops.push(`${i.missing.length} holes missing: the map box may be too small or in the wrong place; give the course's box with --bbox minLon,minLat,maxLon,maxLat`)
+  if (i.missing.length >= 9) stops.push(`${i.missing.length} holes missing: either the course's holes are not drawn on OpenStreetMap yet, or the map box missed the course (give its box with --bbox minLon,minLat,maxLon,maxLat)`)
   for (const n of i.duplicates) stops.push(`hole ${n} has more than one line on the map`)
   for (const ref of i.outOfRange) stops.push(`hole line "${ref}" is not numbered 1-18`)
   stops.push(...validateCourse(course))
