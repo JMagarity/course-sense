@@ -25,5 +25,15 @@
   "source": "OpenStreetMap",
   "attribution": "Data © OpenStreetMap contributors, ODbL 1.0 · Elevation and lidar: USGS 3D Elevation Program",
   "hash": "456e73161857f91b"
+ },
+ {
+  "slug": "old-york-road",
+  "name": "Old York Road Country Club",
+  "location": "Lower Gwynedd Township, PA",
+  "par": 70,
+  "holes": 18,
+  "source": "OpenStreetMap",
+  "attribution": "Data © OpenStreetMap contributors, ODbL 1.0 · Elevation and lidar: USGS 3D Elevation Program",
+  "hash": "8b20a5fdc3f08685"
  }
 ]

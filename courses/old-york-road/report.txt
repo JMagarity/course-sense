@@ -1,0 +1,9 @@
+Old York Road Country Club — Lower Gwynedd Township, PA  PASS
+  Holes      18 of 18 mapped as tee-to-green lines
+  Par        70  (map: 17 holes · rules.json: 0 · command line: 0 · guessed: 1)
+  Lengths    all within range for their par
+  Greens     18/18   Tees 18/18   Bunkers on 18 holes   Water on 6 holes
+  Elevation  18/18 holes (USGS 3DEP 1 m)
+  Trees      lidar on 18/18 holes (PA_17County_D24); map trees on 0
+  Size       course 422 KB · terrain 1.9 MB
+  Notes      hole 14: par 3 guessed from its length; put the scorecard par in courses/old-york-road/rules.json
