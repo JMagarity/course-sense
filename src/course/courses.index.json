@@ -9,10 +9,11 @@
  {
   "slug": "commonwealth",
   "name": "Commonwealth National Golf Club",
+  "location": "Horsham Township, PA",
   "par": 71,
   "holes": 18,
   "source": "OpenStreetMap",
   "attribution": "Data © OpenStreetMap contributors, ODbL 1.0 · Elevation and lidar: USGS 3D Elevation Program",
-  "hash": "f78802f4fb936d88"
+  "hash": "456e73161857f91b"
  }
 ]

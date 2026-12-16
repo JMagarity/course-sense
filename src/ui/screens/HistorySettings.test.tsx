@@ -126,7 +126,7 @@ describe('Home new round', () => {
 describe('Settings course list', () => {
   it('shows each real course with its town and par from the course list', () => {
     render(<Settings onExit={() => {}} onEditBag={() => {}} />)
-    expect(screen.getByText(/Real course.*, par 71\./)).toBeTruthy() // the town joins once Commonwealth is re-imported (Task 6)
+    expect(screen.getByText(/Real course in Horsham Township, PA, par 71\./)).toBeTruthy()
     expect(screen.getByText(/Made-up practice course\./)).toBeTruthy()
   })
 })
