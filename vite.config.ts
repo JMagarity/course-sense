@@ -1,13 +1,19 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA, type VitePWAOptions } from 'vite-plugin-pwa'
-import { BRAND } from './src/ui/brand'
-import { MAX_PRECACHE_BYTES } from './src/course/precacheLimit'
+import { BRAND } from './src/ui/brand.ts'
 import { gridCacheVersion } from './scripts/grid-cache-version.mjs'
 
 // Same values as --accent and --paper in src/ui/theme.css.
 const ACCENT = '#1d4d36'
 const PAPER = '#f6f1e6'
+
+/**
+ * Largest file Workbox will precache; a file over it is silently left out of the offline app download. Course data
+ * and terrain are not precached (they are cached when first used), so this guards the app's own files: the main
+ * script is the largest, well under it.
+ */
+const MAX_PRECACHE_BYTES = 8 * 1024 * 1024
 
 /**
  * The offline cache. The app itself (scripts, styles, fonts, icons) is downloaded at install. A real course's data
