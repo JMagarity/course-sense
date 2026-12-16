@@ -10,7 +10,7 @@ const yd = (p: LonLat) => proj.toXY({ lon: p[0], lat: p[1] })
 const square = (x: number, y: number, r: number): LonLat[] => [at(x - r, y - r), at(x + r, y - r), at(x + r, y + r), at(x - r, y + r)]
 
 const course = (over: Partial<CourseData['features']> = {}): CourseData => ({
-  slug: 'mini', name: 'Mini', center, imagery: null,
+  slug: 'mini', name: 'Mini', center, imagery: null, importCommand: '',
   edits: { version: 1, holeLines: [], areas: [], hidden: [], renumber: [] },
   features: { holeLines: [], areas: [], boundaries: [], ...over },
 })
@@ -93,4 +93,25 @@ describe('other edits', () => {
     const s = run(course(), [{ type: 'toggleHidden', id: 'way/7' }, { type: 'saved' }])
     expect(s.dirty).toBe(false)
   })
+
+describe('removing drawn items', () => {
+  it('deleteItem removes a drawn area, a drawn line with the tee and green added for it, or the boundary', () => {
+    const c = course()
+    let s = run(c, drawLine(at(0, 0), at(0, 400), 1))
+    s = run(c, [{ type: 'deleteItem', target: 'area', index: 0 }, { type: 'deleteItem', target: 'holeLine', index: 0 }], s)
+    expect(s.edits.holeLines).toEqual([])
+    expect(s.edits.areas).toEqual([])
+    s = run(c, [{ type: 'startDraft', kind: 'boundary' }, ...square(0, 0, 500).map(point => ({ type: 'addPoint', point }) as Action), { type: 'finishArea' }, { type: 'deleteItem', target: 'boundary', index: 0 }], s)
+    expect(s.edits.boundary).toBeUndefined()
+  })
+  it("redrawing a hole drops the tee and green added for its earlier line, but not ones drawn by hand", () => {
+    const c = course()
+    const s = run(c, [
+      { type: 'startDraft', kind: 'bunker' }, ...square(200, 200, 5).map(point => ({ type: 'addPoint', point }) as Action), { type: 'finishArea' },
+      ...drawLine(at(0, 0), at(0, 400), 5), ...drawLine(at(300, 0), at(300, 400), 5),
+    ])
+    expect(s.edits.areas.map(a => a.surface).sort()).toEqual(['bunker', 'green', 'tee'])
+    expect(yd(s.edits.areas.find(a => a.surface === 'tee')!.points[0]).x).toBeCloseTo(295, 0)
+  })
+})
 })

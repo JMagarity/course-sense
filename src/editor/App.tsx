@@ -7,9 +7,9 @@ import './editor.css'
 
 const TOOLS: [Tool, string][] = [
   ['pan', 'Pan'], ['holeLine', 'Hole line'], ['tee', 'Tee'], ['green', 'Green'], ['bunker', 'Bunker'], ['water', 'Water'],
-  ['fairway', 'Fairway'], ['trees', 'Trees'], ['boundary', 'Boundary'], ['hide', 'Hide'], ['renumber', 'Renumber'], ['move', 'Move points'],
+  ['fairway', 'Fairway'], ['trees', 'Trees'], ['boundary', 'Boundary'], ['hide', 'Hide'], ['renumber', 'Renumber'], ['move', 'Move points'], ['delete', 'Delete'],
 ]
-const EMPTY: EditorState = { edits: { version: 1, holeLines: [], areas: [], hidden: [], renumber: [] }, draft: null, past: [], dirty: false }
+const EMPTY: EditorState = { edits: { version: 1, holeLines: [], areas: [], hidden: [], renumber: [] }, draft: null, past: [], dirty: false, auto: {} }
 
 async function post<T>(url: string, edits: Edits): Promise<T> {
   const res = await fetch(url, { method: 'POST', body: JSON.stringify(edits) })
@@ -18,8 +18,11 @@ async function post<T>(url: string, edits: Edits): Promise<T> {
   return body as T
 }
 
+const DRAWING: Tool[] = ['holeLine', 'boundary', 'tee', 'green', 'bunker', 'water', 'fairway', 'trees']
+
 export function App() {
   const [course, setCourse] = useState<CourseData | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [state, dispatchTo] = useReducer((s: EditorState, a: { course: CourseData; action: Action } | { init: CourseData }) =>
     ('init' in a ? initialState(a.init) : reduce(s, a.action, a.course)), EMPTY)
   const [tool, setTool] = useState<Tool>('pan')
@@ -40,7 +43,10 @@ export function App() {
 
   useEffect(() => {
     void (async () => {
-      const c = (await (await fetch('/api/course')).json()) as CourseData
+      const res = await fetch('/api/course')
+      const body = await res.json().catch(() => ({ error: res.statusText }))
+      if (!res.ok) { setLoadError(body.error ?? res.statusText); return }
+      const c = body as CourseData
       setCourse(c)
       dispatchTo({ init: c })
       await runCheck(c.edits)
@@ -58,14 +64,15 @@ export function App() {
     return () => { window.removeEventListener('keydown', keys); window.removeEventListener('beforeunload', leave) }
   }, [dispatch, state.dirty])
 
+  if (loadError) return <p className="error load">The course could not be loaded: {loadError}</p>
   if (!course) return <p className="loading">Loading…</p>
 
   const pick = (t: Tool) => {
     setTool(t)
     setAsking(null)
-    if (t === 'holeLine' || t === 'boundary' || ['tee', 'green', 'bunker', 'water', 'fairway', 'trees'].includes(t)) {
-      dispatch({ type: 'startDraft', kind: t as never })
-    } else dispatch({ type: 'cancelDraft' })
+    // A half-drawn line or area survives a trip to Pan and back to the same tool.
+    if (DRAWING.includes(t)) { if (state.draft?.kind !== t) dispatch({ type: 'startDraft', kind: t as never }) }
+    else if (t !== 'pan') dispatch({ type: 'cancelDraft' })
   }
   const finish = () => {
     if (tool === 'holeLine') { if ((state.draft?.points.length ?? 0) >= 2) { setHole(''); setPar(''); setAsking({ kind: 'holeLine' }) } return }
@@ -90,7 +97,7 @@ export function App() {
     try {
       await post('/api/save', editsToSave(state))
       dispatch({ type: 'saved' })
-      setSavedCommand(`npm run add-course -- --slug ${course.slug} --yes "${course.name}"`)
+      setSavedCommand(course.importCommand)
       setError(null)
     } catch (e) { setError((e as Error).message) }
   }
@@ -101,8 +108,13 @@ export function App() {
         <nav className="tools">
           {TOOLS.map(([t, label]) => <button key={t} className={t === tool ? 'on' : ''} onClick={() => pick(t)}>{label}</button>)}
         </nav>
-        <MapView course={course} state={state} tool={tool} onPoint={point => dispatch({ type: 'addPoint', point })} onFinish={finish}
-          onItem={onItem} onMove={(target, index, point, to) => dispatch({ type: 'movePoint', target, index, point, to })} />
+        <MapView course={course} state={state} tool={tool} onPoint={point => {
+          // After Escape or undo there is no draft: the drawing tool's next click starts one.
+          if (state.draft?.kind !== tool) dispatch({ type: 'startDraft', kind: tool as never })
+          dispatch({ type: 'addPoint', point })
+        }} onFinish={finish}
+          onItem={onItem} onMove={(target, index, point, to) => dispatch({ type: 'movePoint', target, index, point, to })}
+          onDelete={(target, index) => dispatch({ type: 'deleteItem', target, index })} />
         {course.imagery && <span className="credit">Imagery: USDA NAIP</span>}
         {asking && (
           <form className="ask" onSubmit={e => { e.preventDefault(); answer() }}>

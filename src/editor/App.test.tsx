@@ -5,6 +5,7 @@ import type { CourseData, Edits } from './state'
 
 const COURSE: CourseData = {
   slug: 'mini', name: 'Mini Golf Club', center: { lat0: 40, lon0: -75 }, imagery: null,
+  importCommand: 'npm run add-course -- --slug mini --bbox -75.1,39.9,-74.9,40.1 --name "Mini Golf Club" --yes',
   edits: { version: 1, holeLines: [], areas: [], hidden: [], renumber: [] },
   features: {
     holeLines: [{ id: 'way/1', ref: '1', par: 4, points: [[-75, 40], [-75, 40.003]] }],
@@ -20,11 +21,13 @@ const CHECK = {
 }
 
 let saved: Edits[]
+let courseResponse: () => Response
 beforeEach(() => {
   saved = []
+  courseResponse = () => new Response(JSON.stringify(COURSE), { headers: { 'content-type': 'application/json' } })
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const json = (b: unknown) => new Response(JSON.stringify(b), { headers: { 'content-type': 'application/json' } })
-    if (url === '/api/course') return json(COURSE)
+    if (url === '/api/course') return courseResponse()
     if (url === '/api/check') return json(CHECK)
     if (url === '/api/save') { saved.push(JSON.parse(String(init?.body))); return json({ saved: 'courses/mini/edits.json' }) }
     return new Response('', { status: 404 })
@@ -47,7 +50,7 @@ describe('the course editor page', () => {
     await waitFor(() => expect(saved).toHaveLength(1))
     expect(saved[0].holeLines.map(l => l.hole)).toEqual([3])
     expect(saved[0].areas.map(a => a.surface).sort()).toEqual(['green', 'tee'])
-    expect(await screen.findByText(/npm run add-course -- --slug mini --yes "Mini Golf Club"/)).toBeTruthy()
+    expect(await screen.findByText('npm run add-course -- --slug mini --bbox -75.1,39.9,-74.9,40.1 --name "Mini Golf Club" --yes')).toBeTruthy()
   })
 
   it('Hide, then clicking a mapped hole line, hides it and saves it as hidden', async () => {
@@ -74,5 +77,68 @@ describe('the course editor page', () => {
     await screen.findByText('Mini Golf Club')
     expect(container.querySelector('[data-id="way/1"]')).toBeTruthy()
     expect(screen.queryByText('Imagery: USDA NAIP')).toBeNull()
+  })
+
+  it('a course that cannot load says why instead of a blank page', async () => {
+    courseResponse = () => new Response(JSON.stringify({ error: 'courses/mini/edits.json: not valid JSON (oops)' }), { status: 400 })
+    render(<App />)
+    expect(await screen.findByText(/courses\/mini\/edits.json: not valid JSON \(oops\)/)).toBeTruthy()
+  })
+
+  it('Delete removes a drawn hole line', async () => {
+    const { container } = render(<App />)
+    await screen.findByText('Mini Golf Club')
+    fireEvent.click(screen.getByRole('button', { name: 'Hole line' }))
+    const map = screen.getByTestId('map')
+    fireEvent.click(map, { clientX: 500, clientY: 0, detail: 1 })
+    fireEvent.click(map, { clientX: 500, clientY: -400, detail: 1 })
+    fireEvent.doubleClick(map)
+    fireEvent.change(screen.getByLabelText('Hole'), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    fireEvent.click(container.querySelector('[data-drawn="holeLine-0"]')!, { detail: 1 })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0].holeLines).toEqual([])
+  })
+
+  const drawLineAndSave = async (between: () => void) => {
+    render(<App />)
+    await screen.findByText('Mini Golf Club')
+    fireEvent.click(screen.getByRole('button', { name: 'Hole line' }))
+    const map = screen.getByTestId('map')
+    fireEvent.click(map, { clientX: 500, clientY: 0, detail: 1 })
+    between()
+    fireEvent.click(map, { clientX: 500, clientY: -200, detail: 1 })
+    fireEvent.click(map, { clientX: 500, clientY: -400, detail: 1 })
+    fireEvent.doubleClick(map)
+    fireEvent.change(screen.getByLabelText('Hole'), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    return saved[0].holeLines[0].points.length
+  }
+
+  it('after Escape, the drawing tool still draws: the next click starts a new line', async () => {
+    expect(await drawLineAndSave(() => fireEvent.keyDown(window, { key: 'Escape' }))).toBe(2)
+  })
+
+  it('switching to Pan and back keeps the half-drawn line', async () => {
+    expect(await drawLineAndSave(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Pan' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Hole line' }))
+    })).toBe(3)
+  })
+
+  it('a right-drag pans the map in a drawing tool', async () => {
+    render(<App />)
+    await screen.findByText('Mini Golf Club')
+    fireEvent.click(screen.getByRole('button', { name: 'Hole line' }))
+    const map = screen.getByTestId('map')
+    const before = map.getAttribute('viewBox')
+    fireEvent.pointerDown(map, { clientX: 0, clientY: 0, button: 2 })
+    fireEvent.pointerMove(map, { clientX: 100, clientY: 50 })
+    fireEvent.pointerUp(map, { clientX: 100, clientY: 50 })
+    expect(map.getAttribute('viewBox')).not.toBe(before)
   })
 })

@@ -4,7 +4,7 @@ import { useMemo, useRef, useState, type PointerEvent, type MouseEvent, type Whe
 import { makeProjection } from '../../scripts/lib/geo.mjs'
 import type { CourseData, EditorState, LonLat, Surface } from './state'
 
-export type Tool = 'pan' | 'holeLine' | Surface | 'boundary' | 'hide' | 'renumber' | 'move'
+export type Tool = 'pan' | 'holeLine' | Surface | 'boundary' | 'hide' | 'renumber' | 'move' | 'delete'
 
 const FILL: Record<Surface, string> = {
   tee: '#7fd07f', green: '#4fd16a', fairway: '#9fdc6f', bunker: '#f1e3a8', water: '#5aa6e6', trees: '#2f6b35', rough: '#6f9b55',
@@ -18,9 +18,10 @@ interface Props {
   onFinish: () => void
   onItem: (id: string) => void
   onMove: (target: 'holeLine' | 'area' | 'boundary', index: number, point: number, to: LonLat) => void
+  onDelete: (target: 'holeLine' | 'area' | 'boundary', index: number) => void
 }
 
-export function MapView({ course, state, tool, onPoint, onFinish, onItem, onMove }: Props) {
+export function MapView({ course, state, tool, onPoint, onFinish, onItem, onMove, onDelete }: Props) {
   const proj = useMemo(() => makeProjection(course.center.lat0, course.center.lon0), [course])
   /** SVG units: x east in yards, y south in yards (so north is up). */
   const sv = (p: LonLat) => { const q = proj.toXY({ lon: p[0], lat: p[1] }); return { x: q.x, y: -q.y } }
@@ -63,7 +64,8 @@ export function MapView({ course, state, tool, onPoint, onFinish, onItem, onMove
     const p = toSv(e.clientX, e.clientY), k = e.deltaY > 0 ? 1.2 : 1 / 1.2
     setView(v => ({ x: p.x - (p.x - v.x) * k, y: p.y - (p.y - v.y) * k, w: v.w * k, h: v.h * k }))
   }
-  const onDown = (e: PointerEvent) => { if (tool === 'pan') pan.current = toSv(e.clientX, e.clientY) }
+  /** The Pan tool pans with any button; every tool pans with a right or middle drag. */
+  const onDown = (e: PointerEvent) => { if (tool === 'pan' || e.button === 1 || e.button === 2) pan.current = toSv(e.clientX, e.clientY) }
   const onMovePtr = (e: PointerEvent) => {
     const p = toSv(e.clientX, e.clientY)
     if (drag) setDrag({ ...drag, at: p })
@@ -77,6 +79,11 @@ export function MapView({ course, state, tool, onPoint, onFinish, onItem, onMove
     if (tool !== 'hide' && tool !== 'renumber') return
     e.stopPropagation()
     onItem(id)
+  }
+  const drawnClick = (target: 'holeLine' | 'area' | 'boundary', index: number) => (e: MouseEvent) => {
+    if (tool !== 'delete') return
+    e.stopPropagation()
+    onDelete(target, index)
   }
   const hidden = (id: string) => state.edits.hidden.includes(id)
   const handles = (target: 'holeLine' | 'area' | 'boundary', index: number, ring: LonLat[]) => tool === 'move' && ring.map((p, k) => {
@@ -96,7 +103,7 @@ export function MapView({ course, state, tool, onPoint, onFinish, onItem, onMove
   return (
     <svg ref={svgRef} data-testid="map" className={`map tool-${tool}`} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
       onClick={onClick} onDoubleClick={() => drawing && onFinish()} onWheel={onWheel}
-      onPointerDown={onDown} onPointerMove={onMovePtr} onPointerUp={onUp} onPointerLeave={onUp}>
+      onPointerDown={onDown} onPointerMove={onMovePtr} onPointerUp={onUp} onPointerLeave={onUp} onContextMenu={e => e.preventDefault()}>
       {img}
       {course.features.boundaries.map(b => b.rings.map((r, k) => (
         <polygon key={`${b.id}-${k}`} data-id={b.id} data-hidden={hidden(b.id)} className="boundary" points={pts(r)} onClick={itemClick(b.id)} />
@@ -115,13 +122,13 @@ export function MapView({ course, state, tool, onPoint, onFinish, onItem, onMove
           </g>
         )
       })}
-      {state.edits.boundary && <polygon className="boundary drawn" points={pts(live(state.edits.boundary, 'boundary', 0))} />}
+      {state.edits.boundary && <polygon className="boundary drawn" data-drawn="boundary-0" onClick={drawnClick('boundary', 0)} points={pts(live(state.edits.boundary, 'boundary', 0))} />}
       {state.edits.areas.map((a, i) => (
-        <polygon key={`ea${i}`} className="area drawn" fill={FILL[a.surface]} points={pts(live(a.points, 'area', i))} />
+        <polygon key={`ea${i}`} className="area drawn" data-drawn={`area-${i}`} onClick={drawnClick('area', i)} fill={FILL[a.surface]} points={pts(live(a.points, 'area', i))} />
       ))}
       {state.edits.holeLines.map((l, i) => {
         const ring = live(l.points, 'holeLine', i), end = sv(ring[ring.length - 1])
-        return <g key={`el${i}`} className="hole-line drawn"><polyline points={pts(ring)} /><text x={end.x} y={end.y - label * 0.6} fontSize={label}>{l.hole}</text></g>
+        return <g key={`el${i}`} className="hole-line drawn" data-drawn={`holeLine-${i}`} onClick={drawnClick('holeLine', i)}><polyline points={pts(ring)} /><text x={end.x} y={end.y - label * 0.6} fontSize={label}>{l.hole}</text></g>
       })}
       {state.edits.boundary && handles('boundary', 0, state.edits.boundary)}
       {state.edits.areas.map((a, i) => handles('area', i, a.points))}

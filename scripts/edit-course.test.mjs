@@ -77,3 +77,20 @@ describe('the course editor server', () => {
     expect((await fetch(s.url('/api/imagery'))).status).toBe(404)
   })
 })
+
+describe('the course name and the import command', () => {
+  it("without an app course, the name comes from the import report's first line", async () => {
+    const { courseName } = await import('./edit-course.mjs')
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'edit-name-'))
+    fs.mkdirSync(path.join(root, 'courses', 'tala'), { recursive: true })
+    fs.writeFileSync(path.join(root, 'courses', 'tala', 'report.txt'), 'Talamore Country Club — Lower Gwynedd Township, PA'.padEnd(56) + ' STOP\n  Stops      x\n')
+    expect(courseName(root, 'tala')).toBe('Talamore Country Club')
+    expect(courseName(root, 'nothing')).toBe('nothing')
+    expect(courseName(root, 'tala', 'Given')).toBe('Given')
+  })
+  it('the import command uses the saved map box and the name, so add-course does not search again', async () => {
+    const s = await start()
+    const c = await (await fetch(s.url('/api/course'))).json()
+    expect(c.importCommand).toMatch(/^npm run add-course -- --slug mini --bbox -?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+ --name "Mini Golf Club" --yes$/)
+  })
+})

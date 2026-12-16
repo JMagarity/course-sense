@@ -32,4 +32,6 @@ body { margin: 0; font: 14px system-ui, sans-serif; background: #1d2a1f; color: 
 .pass { color: #7fe08a; font-weight: 700; } .stop { color: #ff7a6e; font-weight: 700; }
 .stops li, .flags li { margin: 2px 0; } .flags { color: #c9d4c4; }
 .error { color: #ff7a6e; }
+.error.load { padding: 20px; }
+.map.tool-delete .drawn { cursor: pointer; }
 .saved code { display: block; margin-top: 4px; padding: 4px; background: #0006; user-select: all; }

@@ -47,6 +47,22 @@ function readBody(req) {
  * The editor's server for one course (not yet listening). `root` holds courses/ and src/course/. With `withPage`
  * the page in src/editor/ is served through Vite; without it, only the API (for tests).
  */
+/**
+ * The course's name: the one given, else the app's course file, else the first line of the import report
+ * (courses/<slug>/report.txt, "<name> — <location>   STOP"), else the slug.
+ */
+export function courseName(root, slug, given) {
+  if (given) return given
+  const appCourse = path.join(root, 'src', 'course', `${slug}.json`)
+  if (fs.existsSync(appCourse)) return JSON.parse(fs.readFileSync(appCourse, 'utf8')).name
+  const report = path.join(root, 'courses', slug, 'report.txt')
+  if (fs.existsSync(report)) {
+    const first = fs.readFileSync(report, 'utf8').split('\n')[0].replace(/\s+(PASS|STOP|FLAG)\s*$/, '').split(' — ')[0].trim()
+    if (first) return first
+  }
+  return slug
+}
+
 export async function createEditorServer({ root, slug, name, withPage = true, deps = {} }) {
   const { fetchNaip: naip = fetchNaip } = deps
   const folder = path.join(root, 'courses', slug)
@@ -60,6 +76,7 @@ export async function createEditorServer({ root, slug, name, withPage = true, de
   const padLon = (maxLon - minLon) * IMAGE_PAD, padLat = (maxLat - minLat) * IMAGE_PAD
   const round6 = v => Math.round(v * 1e6) / 1e6
   const imageBox = [minLon - padLon, minLat - padLat, maxLon + padLon, maxLat + padLat].map(round6)
+  const importCommand = `npm run add-course -- --slug ${slug} --bbox ${[minLon, minLat, maxLon, maxLat].join(',')} --name "${name}" --yes`
   const image = await naip(imageBox, path.join(root, '.cache', 'imagery', slug))
   if (!image) console.warn('The aerial image could not be fetched; the editor works without it.')
 
@@ -74,7 +91,7 @@ export async function createEditorServer({ root, slug, name, withPage = true, de
     try {
       if (req.method === 'GET' && url.pathname === '/api/course') {
         return send(res, 200, {
-          slug, name, features, center,
+          slug, name, features, center, importCommand,
           edits: loadEdits(editsFile, where) ?? EMPTY,
           imagery: image ? { url: '/api/imagery', bbox: image.bbox, width: image.width, height: image.height } : null,
         })
@@ -95,6 +112,7 @@ export async function createEditorServer({ root, slug, name, withPage = true, de
       }
       return send(res, 404, { error: 'not found' })
     } catch (e) {
+      console.error(`Course editor: ${e.message}`)
       if (e instanceof EditsError || e instanceof SyntaxError) return send(res, 400, { error: e.message })
       return send(res, 500, { error: e.message })
     }
@@ -149,12 +167,11 @@ async function main(argv) {
       name ??= found.name
     } finally { rl.close() }
   }
-  const appCourse = path.join(root, 'src', 'course', `${slug}.json`)
-  name ??= fs.existsSync(appCourse) ? JSON.parse(fs.readFileSync(appCourse, 'utf8')).name : slug
+  name = courseName(root, slug, name)
   const server = await createEditorServer({ root, slug, name })
   await listenEditor(server, port)
   console.log(`Course editor: http://127.0.0.1:${port}/  (${name})`)
-  console.log(`After saving, import it with: npm run add-course -- --slug ${slug} --yes "${name}"`)
+  console.log('After saving, the page shows the command that imports it.')
   return 0
 }
 

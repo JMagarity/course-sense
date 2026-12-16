@@ -24,10 +24,13 @@ export interface CourseData {
   }
   edits: Edits
   imagery: { url: string; bbox: [number, number, number, number]; width: number; height: number } | null
+  /** The add-course command for this course, as the server words it. */
+  importCommand: string
 }
 export type DraftKind = 'holeLine' | Surface | 'boundary'
 export interface Draft { kind: DraftKind; points: LonLat[] }
-export interface EditorState { edits: Edits; draft: Draft | null; past: Edits[]; dirty: boolean }
+/** `auto`: per hole, the tee and green added for its drawn line (this session only), so redrawing it drops them. */
+export interface EditorState { edits: Edits; draft: Draft | null; past: Edits[]; dirty: boolean; auto: Record<number, LonLat[][]> }
 export type Action =
   | { type: 'startDraft'; kind: DraftKind }
   | { type: 'addPoint'; point: LonLat }
@@ -37,6 +40,7 @@ export type Action =
   | { type: 'toggleHidden'; id: string }
   | { type: 'renumber'; id: string; hole: number }
   | { type: 'movePoint'; target: 'holeLine' | 'area' | 'boundary'; index: number; point: number; to: LonLat }
+  | { type: 'deleteItem'; target: 'holeLine' | 'area' | 'boundary'; index: number }
   | { type: 'undo' }
   | { type: 'saved' }
 
@@ -48,7 +52,7 @@ const GREEN_SIDES = 12
 const UNDO_DEPTH = 50
 
 export function initialState(course: CourseData): EditorState {
-  return { edits: course.edits, draft: null, past: [], dirty: false }
+  return { edits: course.edits, draft: null, past: [], dirty: false, auto: {} }
 }
 
 export function editsToSave(state: EditorState): Edits {
@@ -76,9 +80,13 @@ function hasNear(surface: Surface, p: LonLat, edits: Edits, course: CourseData, 
   return rings.some(r => insideRing(q, r) || Math.hypot(q.x - centroid(r).x, q.y - centroid(r).y) <= NEAR_AREA_YD)
 }
 
-function change(state: EditorState, edits: Edits, draft: Draft | null = null): EditorState {
-  return { edits, draft, past: [...state.past, state.edits].slice(-UNDO_DEPTH), dirty: true }
+function change(state: EditorState, edits: Edits, draft: Draft | null = null, auto = state.auto): EditorState {
+  return { edits, draft, past: [...state.past, state.edits].slice(-UNDO_DEPTH), dirty: true, auto }
 }
+
+const samePoints = (a: LonLat[], b: LonLat[]) => a.length === b.length && a.every((p, i) => p[0] === b[i][0] && p[1] === b[i][1])
+/** The areas, less the tee and green that were added for a hole's drawn line. */
+const withoutAuto = (areas: Edits['areas'], auto: LonLat[][] = []) => areas.filter(a => !auto.some(o => samePoints(o, a.points)))
 
 export function reduce(state: EditorState, action: Action, course: CourseData): EditorState {
   const { edits, draft } = state
@@ -95,13 +103,15 @@ export function reduce(state: EditorState, action: Action, course: CourseData): 
       const toXY = (p: LonLat) => xy({ lon: p[0], lat: p[1] })
       const toLL = ({ x, y }: XY): LonLat => { const q = toLatLon({ x, y }); return [q.lon, q.lat] }
       const line = { hole: action.hole, ...(action.par ? { par: action.par } : {}), points: draft.points }
-      const areas = [...edits.areas]
+      const areas = withoutAuto(edits.areas, state.auto[action.hole])
+      const before = areas.length
+      const base = { ...edits, areas }
       const start = draft.points[0], end = draft.points[draft.points.length - 1]
-      if (!hasNear('tee', start, edits, course, toXY)) {
+      if (!hasNear('tee', start, base, course, toXY)) {
         const c = toXY(start), h = TEE_SIDE_YD / 2
         areas.push({ surface: 'tee', points: [[-h, -h], [h, -h], [h, h], [-h, h]].map(([dx, dy]) => toLL({ x: c.x + dx, y: c.y + dy })) })
       }
-      if (!hasNear('green', end, edits, course, toXY)) {
+      if (!hasNear('green', end, base, course, toXY)) {
         const c = toXY(end)
         const points = Array.from({ length: GREEN_SIDES }, (_, k) => {
           const a = (2 * Math.PI * k) / GREEN_SIDES
@@ -110,7 +120,7 @@ export function reduce(state: EditorState, action: Action, course: CourseData): 
         areas.push({ surface: 'green', points })
       }
       const holeLines = [...edits.holeLines.filter(l => l.hole !== action.hole), line]
-      return change(state, { ...edits, holeLines, areas })
+      return change(state, { ...edits, holeLines, areas }, null, { ...state.auto, [action.hole]: areas.slice(before).map(a => a.points) })
     }
     case 'finishArea': {
       if (!draft || draft.kind === 'holeLine' || draft.points.length < 3) return state
@@ -131,9 +141,21 @@ export function reduce(state: EditorState, action: Action, course: CourseData): 
       }
       return change(state, { ...edits, areas: edits.areas.map((a, i) => (i === action.index ? { ...a, points: move(a.points) } : a)) }, draft)
     }
+    case 'deleteItem': {
+      if (action.target === 'boundary') { const { boundary: _gone, ...rest } = edits; return change(state, rest, draft) }
+      if (action.target === 'holeLine') {
+        const hole = edits.holeLines[action.index]?.hole
+        if (hole === undefined) return state
+        const { [hole]: _gone, ...auto } = state.auto
+        return change(state, {
+          ...edits, holeLines: edits.holeLines.filter((_, i) => i !== action.index), areas: withoutAuto(edits.areas, state.auto[hole]),
+        }, draft, auto)
+      }
+      return change(state, { ...edits, areas: edits.areas.filter((_, i) => i !== action.index) }, draft)
+    }
     case 'undo': {
       if (!state.past.length) return state
-      return { edits: state.past[state.past.length - 1], draft: null, past: state.past.slice(0, -1), dirty: true }
+      return { ...state, edits: state.past[state.past.length - 1], draft: null, past: state.past.slice(0, -1), dirty: true }
     }
     case 'saved':
       return { ...state, dirty: false }
