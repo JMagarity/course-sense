@@ -141,4 +141,23 @@ describe('add-course', () => {
     expect(await run(['--yes', 'Nowhere'], s.deps)).toBe(1)
     expect(s.out.join('\n')).toMatch(/No golf course found.*--bbox/s)
   })
+
+  const line18 = () => `way/${/<way id="(\d+)"[^>]*>(?:(?!<\/way>)[\s\S])*<tag k="ref" v="18"\/>/.exec(MAP)[1]}`
+  const writeEdits = (s, edits) => fs.writeFileSync(path.join(s.root, 'courses', 'commonwealth-national', 'edits.json'), JSON.stringify(edits))
+
+  it("the course's edits.json is applied, and the report says how many edits", async () => {
+    const s = setup({ map: MAP.replace('<tag k="ref" v="18"/>', '') })
+    writeEdits(s, { version: 1, renumber: [{ id: line18(), hole: 18 }] })
+    expect(await run(['--yes', 'Commonwealth National'], s.deps)).toBe(0)
+    expect(s.report('commonwealth-national')).toContain('  Edits      1 from courses/commonwealth-national/edits.json')
+  })
+
+  it('an edits.json with a mistake stops before anything is written to the app, naming the file and the entry', async () => {
+    const s = setup()
+    writeEdits(s, { version: 1, areas: [{ surface: 'sand', points: [[-75, 40], [-75.1, 40], [-75.1, 40.1]] }] })
+    expect(await run(['--yes', 'Commonwealth National'], s.deps)).toBe(1)
+    expect(s.out.join('\n')).toContain('courses/commonwealth-national/edits.json: areas[0]: surface "sand"')
+    expect(s.appFiles()).toEqual([])
+    expect(s.calls.terrain).toBe(0)
+  })
 })

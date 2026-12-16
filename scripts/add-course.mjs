@@ -3,8 +3,8 @@
 //   npm run add-course -- "Commonwealth National Golf Club, Horsham PA"
 //
 // Finds the course with OpenStreetMap's place search, downloads its map (kept in courses/<slug>/map.osm and
-// reused on later runs), imports it with courses/<slug>/rules.json, adds USGS elevation and lidar trees,
-// checks it with the app's own course checks, and prints a report card (also saved as
+// reused on later runs), imports it with courses/<slug>/rules.json and edits.json (the course editor's), adds
+// USGS elevation and lidar trees, checks it with the app's own course checks, and prints a report card (also saved as
 // courses/<slug>/report.txt). Only a course that passes is copied into src/course/, where the app picks it up.
 //
 // Options: --bbox minLon,minLat,maxLon,maxLat (skip the search) · --name "<name>" · --slug <slug> ·
@@ -13,10 +13,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { searchCourses, downloadMap, padBbox, bboxTooBig, parseBbox, slugFor } from './lib/find-course.mjs'
+import { searchCourses, downloadMap } from './lib/find-course.mjs'
+import { locateCourse, existingCourses } from './lib/course-map.mjs'
 import { importOsm, ImportStop } from './lib/import-osm.mjs'
 import { addTerrain } from './lib/add-terrain.mjs'
 import { loadRules } from './lib/rules.mjs'
+import { loadEdits } from './lib/edits.mjs'
 import { judgeCourse, formatReport } from './lib/course-report.mjs'
 import { writeCourseIndex } from './lib/course-index.mjs'
 
@@ -37,33 +39,6 @@ function parseArgs(argv) {
     else opts.query = opts.query ? `${opts.query} ${a}` : a
   }
   return opts
-}
-
-/** The courses already in the app: slug (file name) and name. */
-function existingCourses(courseDir) {
-  if (!fs.existsSync(courseDir)) return []
-  return fs.readdirSync(courseDir)
-    .filter(f => f.endsWith('.json') && f !== 'courses.index.json')
-    .map(f => ({ slug: path.basename(f, '.json'), name: JSON.parse(fs.readFileSync(path.join(courseDir, f), 'utf8')).name }))
-}
-
-/** Picks the course from the search results, asking unless --yes; null means stop. */
-async function choose(candidates, opts, { log, prompt }) {
-  const line = c => `${c.name}${c.location ? ` — ${c.location}` : ''} (${c.lat.toFixed(4)}, ${c.lon.toFixed(4)})`
-  if (!candidates.length) {
-    log(`No golf course found for "${opts.query}". Try another spelling, or give the map box with --bbox minLon,minLat,maxLon,maxLat.`)
-    return null
-  }
-  if (candidates.length === 1) {
-    log(`Found: ${line(candidates[0])}`)
-    if (opts.yes) return candidates[0]
-    return /^y(es)?$/i.test((await prompt('Import this course? [y/N] ')).trim()) ? candidates[0] : null
-  }
-  log('Several golf courses match:')
-  candidates.forEach((c, k) => log(`  ${k + 1}. ${line(c)}`))
-  if (opts.yes) { log('Run again with a more exact name, or with --bbox.'); return null }
-  const k = Number((await prompt(`Which one? (1-${candidates.length}, or Enter to stop) `)).trim())
-  return Number.isInteger(k) && k >= 1 && k <= candidates.length ? candidates[k - 1] : null
 }
 
 /**
@@ -91,48 +66,15 @@ export async function run(argv, deps = {}) {
 
   const courseDir = path.join(root, 'src', 'course')
   try {
-    // Where the course is.
-    let found = null, bbox
-    if (opts.bbox) bbox = parseBbox(opts.bbox)
-    else {
-      found = await choose(await search(opts.query), opts, { log, prompt: ask })
-      if (!found) return 1
-      bbox = found.bbox
-    }
-    const name0 = opts.name ?? found?.name
-    const slug = opts.slug ?? (name0 ? slugFor(name0) : '')
-    if (!slug) { log('Give the course a name with --name when using --bbox.'); return 1 }
     const existing = existingCourses(courseDir)
-    const mine = existing.find(e => e.slug === slug)
-    // A course already at this slug is re-imported only when asked for by --slug or when it is the same course by
-    // name; a different course whose name happens to make the same slug must not overwrite it.
-    if (mine && !opts.slug && name0 && mine.name !== name0) {
-      log(`${slug} is already used by ${mine.name}; give this course its own with --slug <slug>.`)
-      return 1
-    }
-    const twin = existing.find(e => e.slug !== slug && e.name === name0)
-    if (twin) {
-      log(`${name0} is already in the app as ${twin.slug}; to re-import it, run again with --slug ${twin.slug}`)
-      return 1
-    }
-    const name = mine?.name ?? name0
-    if (!name) { log('Give the course a name with --name when using --bbox.'); return 1 }
-
-    // Its map: the saved download, or a new one.
-    const folder = path.join(root, 'courses', slug)
-    const mapFile = path.join(folder, 'map.osm')
-    if (opts.refresh || !fs.existsSync(mapFile)) {
-      const box = padBbox(bbox, 150)
-      if (bboxTooBig(box)) {
-        log(`The map box for ${name} is larger than the map download allows (0.25 square degrees); it may cover several courses. Give the course's own box with --bbox minLon,minLat,maxLon,maxLat.`)
-        return 1
-      }
-      log(`Downloading the map for ${name}…`)
-      await download(box, mapFile)
-    } else log(`Using the saved map in courses/${slug}/map.osm`)
+    const located = await locateCourse(opts, { root, log, prompt: ask, searchCourses: search, downloadMap: download, existing })
+    if (!located) return 1
+    const { slug, name, folder, mapFile, mine } = located
+    const found = located.location ? { location: located.location } : null
 
     // Import, then check before spending a download on terrain.
     const rules = loadRules(path.join(folder, 'rules.json'))
+    const edits = loadEdits(path.join(folder, 'edits.json'), `courses/${slug}/edits.json`) ?? undefined
     const report = (course, judgement, importFacts, terrainFacts, sizes) => {
       const text = formatReport(course, judgement, importFacts, terrainFacts, sizes)
       fs.mkdirSync(folder, { recursive: true })
@@ -141,7 +83,7 @@ export async function run(argv, deps = {}) {
     }
     let imported
     try {
-      imported = importOsm(fs.readFileSync(mapFile, 'utf8'), { name, slug, pars: cliPars, rules })
+      imported = importOsm(fs.readFileSync(mapFile, 'utf8'), { name, slug, pars: cliPars, rules, edits })
     } catch (e) {
       if (!(e instanceof ImportStop)) throw e
       const text = `${name}${found?.location ? ` — ${found.location}` : ''}`.padEnd(56) + ' STOP\n' + `  Stops      ${e.message}\n`

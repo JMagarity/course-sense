@@ -134,7 +134,7 @@ describe('validateHole', () => {
 describe('bundled courses', () => {
   it('loads each course by name, and the default for a missing or unknown name', async () => {
     const { COURSE_NAMES, loadCourse: load } = await import('./course')
-    expect(COURSE_NAMES).toEqual(['Harrowgate Pines Golf Club', 'Commonwealth National Golf Club'])
+    expect(COURSE_NAMES).toEqual(['Harrowgate Pines Golf Club', 'Blue Bell Country Club', 'Commonwealth National Golf Club', 'Old York Road Country Club'])
     for (const n of COURSE_NAMES) expect(load(n).name).toBe(n)
     expect(load().name).toBe(COURSE_NAMES[0])
     expect(load('No Such Course').name).toBe(COURSE_NAMES[0])

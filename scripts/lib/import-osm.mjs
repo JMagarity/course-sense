@@ -4,92 +4,62 @@
 import { makeProjection, holeFrame } from './geo.mjs'
 import { ORDER, round1, inside, signedArea, area, clipRect } from './polygon.mjs'
 import { applyRules } from './rules.mjs'
+import { parseOsm, assemble, surfaceOf } from './osm-parse.mjs'
+import { applyEdits } from './edits.mjs'
 
 /** A reason the map cannot become a playable course; `message` is the report line. */
 export class ImportStop extends Error {}
 
 /**
  * @param {string} xml the api/0.6/map download
- * @param {{ name: string, slug: string, pars?: Record<number, number>, rules?: object }} opts `pars` from the
- *   command line win over `rules.pars`, which win over the map's par tags; `slug` names the course in messages.
+ * @param {{ name: string, slug: string, pars?: Record<number, number>, rules?: object, edits?: object }} opts `pars`
+ *   from the command line win over a drawn hole line's par (edits.json), which wins over `rules.pars`, which win over
+ *   the map's par tags; `slug` names the course in messages. `edits` (validated, from scripts/lib/edits.mjs) are
+ *   applied to the map before anything else; facts then carry `editsApplied` and the edits' notes. With `collect`
+ *   (the course editor's Check) nothing throws: facts carry `stops` (no boundary) and `holeProblems` (hole number to
+ *   its tee/green messages), and a hole with a problem is left out of the course.
  * @returns {{ course: object, facts: { found: number[], missing: number[], duplicates: number[], outOfRange: string[],
  *   parSource: Record<number, 'command' | 'rules' | 'map' | 'guess'>, notes: string[] } }}
  */
-export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
-  const rulePars = Object.fromEntries(Object.entries(rules.pars ?? {}).map(([k, v]) => [+k, +v]))
+export function importOsm(xml, { name, pars: cliPars = {}, rules = {}, edits, collect = false }) {
+  const stops = [], holeProblems = {}
+  const drawnPars = Object.fromEntries((edits?.holeLines ?? []).filter(l => l.par).map(l => [l.hole, l.par]))
+  const rulePars = { ...Object.fromEntries(Object.entries(rules.pars ?? {}).map(([k, v]) => [+k, +v])), ...drawnPars }
   const pars = { ...rulePars, ...cliPars }
   // ---- parse ----
-  const tagsOf = body => Object.fromEntries([...body.matchAll(/<tag k="([^"]+)" v="([^"]*)"/g)].map(m => [m[1], m[2]]))
-  const nodes = new Map()
-  for (const m of xml.matchAll(/<node id="(\d+)"[^>]*?lat="([-\d.]+)" lon="([-\d.]+)"/g)) nodes.set(m[1], { lat: +m[2], lon: +m[3] })
-  const ways = new Map()
-  for (const m of xml.matchAll(/<way id="(\d+)"[^>]*>([\s\S]*?)<\/way>/g)) {
-    ways.set(m[1], { id: m[1], nds: [...m[2].matchAll(/<nd ref="(\d+)"/g)].map(x => x[1]), tags: tagsOf(m[2]) })
-  }
-  const relations = []
-  for (const m of xml.matchAll(/<relation id="(\d+)"[^>]*>([\s\S]*?)<\/relation>/g)) {
-    const members = [...m[2].matchAll(/<member type="way" ref="(\d+)" role="([^"]*)"/g)].map(x => ({ ref: x[1], role: x[2] }))
-    relations.push({ id: m[1], members, tags: tagsOf(m[2]) })
-  }
+  let parsed = parseOsm(xml), editsApplied, editNotes = []
+  if (edits) ({ parsed, applied: editsApplied, notes: editNotes } = applyEdits(parsed, edits))
+  const { nodes, ways, relations } = parsed
 
   // ---- projection: local yards around the course's middle ----
-  // The course's boundary: of the golf-course outlines in the download (plain ways, or multipolygon relations
-  // whose largest outer ring is taken), the one holding the most hole-line points; a neighbouring course in the same
-  // box must not supply the projection or the out-of-bounds line.
-  const outlines = [...ways.values()].filter(w => w.tags.leisure === 'golf_course' && w.nds.length >= 4).map(w => w.nds)
+  // The course's boundary: of the golf-course outlines in the download (plain ways, or multipolygon relations with
+  // all their outer rings: a course split by roads is mapped as several separate parcels), the one holding the most
+  // hole-line points; a neighbouring course in the same box must not supply the projection or the out-of-bounds line.
+  // An outline is a list of rings, each a list of node ids.
+  const outlines = [...ways.values()].filter(w => w.tags.leisure === 'golf_course' && w.nds.length >= 4).map(w => [w.nds])
   for (const r of relations) {
     if (r.tags.type !== 'multipolygon' || r.tags.leisure !== 'golf_course') continue
     const rings = assemble(r.members.filter(m => m.role === 'outer' && ways.has(m.ref)).map(m => ways.get(m.ref).nds))
-    if (rings.length) outlines.push(rings.reduce((big, ring) => (ring.length > big.length ? ring : big)))
+    if (rings.length) outlines.push(rings)
   }
-  if (!outlines.length) throw new ImportStop('no golf course boundary in the map')
+  if (!outlines.length) {
+    if (!collect) throw new ImportStop('no golf course boundary in the map')
+    stops.push('no golf course boundary in the map')
+  }
   const lineIds = [...ways.values()].filter(w => w.tags.golf === 'hole').flatMap(w => w.nds)
   const llPt = id => { const n = nodes.get(id); return n && { x: n.lon, y: n.lat } }
-  const holding = ids => {
-    const ring = ids.map(llPt).filter(Boolean)
-    return lineIds.map(llPt).filter(p => p && inside(p, ring)).length
+  const holding = outline => {
+    const rings = outline.map(ids => ids.map(llPt).filter(Boolean))
+    return lineIds.map(llPt).filter(p => p && rings.some(ring => inside(p, ring))).length
   }
-  const course = { nds: outlines.reduce((best, ids) => (holding(ids) > holding(best) ? ids : best)) }
-  const cLL = course.nds.map(id => nodes.get(id)).filter(Boolean)
+  const course = { rings: outlines.length ? outlines.reduce((best, o) => (holding(o) > holding(best) ? o : best)) : [] }
+  // Without a boundary (collect mode only), the hole lines' middle, or the whole map's.
+  const centreIds = course.rings.length ? course.rings.flat() : lineIds.length ? lineIds : [...nodes.keys()]
+  const cLL = centreIds.map(id => nodes.get(id)).filter(Boolean)
   const lat0 = cLL.reduce((s, p) => s + p.lat, 0) / cLL.length
   const lon0 = cLL.reduce((s, p) => s + p.lon, 0) / cLL.length
   const { toXY } = makeProjection(lat0, lon0)
   const ringOf = ids => ids.map(id => nodes.get(id)).filter(Boolean).map(toXY)
-
-  /** Joins way node lists that share end nodes into closed rings (multipolygon outers). */
-  function assemble(lists) {
-    const open = lists.map(l => [...l])
-    const rings = []
-    while (open.length) {
-      let cur = open.shift()
-      let grew = true
-      while (cur[0] !== cur[cur.length - 1] && grew) {
-        grew = false
-        for (let i = 0; i < open.length; i++) {
-          const o = open[i], end = cur[cur.length - 1]
-          if (o[0] === end) cur = cur.concat(o.slice(1))
-          else if (o[o.length - 1] === end) cur = cur.concat([...o].reverse().slice(1))
-          else continue
-          open.splice(i, 1)
-          grew = true
-          break
-        }
-      }
-      if (cur[0] === cur[cur.length - 1]) rings.push(cur)
-    }
-    return rings
-  }
-
-  function surfaceOf(t) {
-    if (t.golf === 'green') return 'green'
-    if (t.golf === 'tee') return 'tee'
-    if (t.golf === 'fairway') return 'fairway'
-    if (t.golf === 'bunker' || t.natural === 'sand') return 'bunker'
-    if (t.golf === 'water_hazard' || t.golf === 'lateral_water_hazard' || t.natural === 'water') return 'water'
-    if (t.natural === 'wood' || t.landuse === 'forest') return 'trees'
-    if (t.golf === 'rough') return 'rough'
-    return null
-  }
 
   const features = []
   const usedAsOuter = new Set()
@@ -107,7 +77,7 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
     if (!s || usedAsOuter.has(w.id)) continue
     features.push({ surface: s, ring: ringOf(w.nds) })
   }
-  const courseRing = ringOf(course.nds)
+  const courseRings = course.rings.map(ringOf)
 
   // ---- geometry ----
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
@@ -132,7 +102,7 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
   const parSource = {}
   const holes = []
   const centrelines = {} // each hole's mapped line in the course frame (tee, line, green): what rules measure between
-  const notes = []
+  const notes = [...editNotes]
   for (const line of holeLines.sort((a, b) => +a.tags.ref - +b.tags.ref)) {
     const number = +line.tags.ref
     const pts = ringOf(line.nds)
@@ -140,8 +110,15 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
       .reduce((best, f) => { const d = inside(p, f.ring) ? 0 : dist(p, centroid(f.ring)); return !best || d < best.d ? { f, d } : best }, null)
     const teeF = near('tee', pts[0]), greenF = near('green', pts[pts.length - 1])
     const away = f => (f ? ` (nearest is ${Math.round(f.d)} yd away)` : '')
-    if (!teeF || teeF.d > NEAR_AREA_YD) throw new ImportStop(`hole ${number}: no tee area near its line${away(teeF)}`)
-    if (!greenF || greenF.d > NEAR_AREA_YD) throw new ImportStop(`hole ${number}: no green area near its line${away(greenF)}`)
+    const problems = [
+      ...(!teeF || teeF.d > NEAR_AREA_YD ? [`hole ${number}: no tee area near its line${away(teeF)}`] : []),
+      ...(!greenF || greenF.d > NEAR_AREA_YD ? [`hole ${number}: no green area near its line${away(greenF)}`] : []),
+    ]
+    if (problems.length) {
+      if (!collect) throw new ImportStop(problems[0])
+      holeProblems[number] = problems
+      continue
+    }
     const teeG = teeF && teeF.d === 0 ? pts[0] : centroid(teeF.f.ring)
     const pinG = greenF && greenF.d === 0 ? pts[pts.length - 1] : centroid(greenF.f.ring)
     if (teeF.d > 0) notes.push(`hole ${number}: line start not on a tee; used the nearest tee (${Math.round(teeF.d)} yd away)`)
@@ -163,18 +140,22 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
       const surface = f.surface === 'green' && f !== greenF.f ? 'fairway' : f.surface
       areas.push({ surface, points: ring.map(round1) })
     }
-    // OB: the bounds minus the course, as one ring with a zero-width cut to the course's outline
-    // (even-odd point-in-polygon reads it as the rectangle with the course taken out).
-    const courseIn = clipRect(courseRing.map(local), min, max)
+    // OB: the bounds minus the course, as one ring with a zero-width cut from the rectangle's corner to each of the
+    // course's parcels (even-odd point-in-polygon reads it as the rectangle with the parcels taken out); the land
+    // between parcels (a road) stays out of bounds.
     const rect = [{ x: min.x, y: min.y }, { x: max.x, y: min.y }, { x: max.x, y: max.y }, { x: min.x, y: max.y }]
-    if (courseIn.length < 3) notes.push(`hole ${number}: outside the course boundary?`)
-    else if (area(courseIn) < area(rect) - 1) {
-      const k = courseIn.reduce((bi, p, i) => (dist(p, rect[0]) < dist(courseIn[bi], rect[0]) ? i : bi), 0)
-      let loop = [...courseIn.slice(k), ...courseIn.slice(0, k), courseIn[k]]
-      // Wound against the rectangle, so a nonzero fill (the map's SVG, the 3D view's triangulation)
-      // also leaves the course open, not only the engine's even-odd test.
-      if (signedArea(loop) > 0) loop = [...loop].reverse()
-      areas.push({ surface: 'ob', points: [...rect, rect[0], ...loop].map(round1) })
+    const parcelsIn = courseRings.map(r => clipRect(r.map(local), min, max)).filter(r => r.length >= 3 && area(r) > 1)
+    if (!parcelsIn.length) { if (courseRings.length) notes.push(`hole ${number}: outside the course boundary?`) }
+    else if (parcelsIn.reduce((sum, r) => sum + area(r), 0) < area(rect) - 1) {
+      const loops = parcelsIn.map(courseIn => {
+        const k = courseIn.reduce((bi, p, i) => (dist(p, rect[0]) < dist(courseIn[bi], rect[0]) ? i : bi), 0)
+        const loop = [...courseIn.slice(k), ...courseIn.slice(0, k), courseIn[k]]
+        // Wound against the rectangle, so a nonzero fill (the map's SVG, the 3D view's triangulation)
+        // also leaves the course open, not only the engine's even-odd test.
+        return signedArea(loop) > 0 ? [...loop].reverse() : loop
+      })
+      const cut = loops.flatMap((loop, i) => (i ? [rect[0], ...loop] : loop))
+      areas.push({ surface: 'ob', points: [...rect, rect[0], ...cut].map(round1) })
     }
     areas.sort((a, b) => ORDER.indexOf(a.surface) - ORDER.indexOf(b.surface))
     const len = Math.hypot(pin.x, pin.y)
@@ -190,7 +171,6 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
 
   applyRules(holes, rules, { toXY, centrelines })
 
-
   const out = { name, source: 'OpenStreetMap', attribution: 'Data © OpenStreetMap contributors, ODbL 1.0', geo: { lat0, lon0 }, holes }
-  return { course: out, facts: { found, missing, duplicates, outOfRange, parSource, notes } }
+  return { course: out, facts: { found, missing, duplicates, outOfRange, parSource, notes, ...(edits ? { editsApplied } : {}), ...(collect ? { stops, holeProblems } : {}) } }
 }
