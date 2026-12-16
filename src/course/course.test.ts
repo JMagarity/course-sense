@@ -140,6 +140,14 @@ describe('bundled courses', () => {
     expect(load('No Such Course').name).toBe(COURSE_NAMES[0])
   })
 
+  it('new rounds default to Commonwealth unless a course was picked', async () => {
+    const { settingsCourse, DEFAULT_COURSE } = await import('./course')
+    expect(DEFAULT_COURSE).toBe('Commonwealth National Golf Club')
+    expect(settingsCourse('')).toBe('Commonwealth National Golf Club')
+    expect(settingsCourse('No Such Course')).toBe('Commonwealth National Golf Club')
+    expect(settingsCourse('Harrowgate Pines Golf Club')).toBe('Harrowgate Pines Golf Club')
+  })
+
   it('Commonwealth National (OpenStreetMap) is a valid 18-hole course with its credit', async () => {
     const { loadCourse: load, validateCourse: check } = await import('./course')
     const c = load('Commonwealth National Golf Club')

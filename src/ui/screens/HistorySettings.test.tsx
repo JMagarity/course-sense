@@ -80,6 +80,15 @@ describe('Settings', () => {
     localStorage.setItem('cs.settings.v1', JSON.stringify({ holdFeedback: true, mode: 'real', wind: false, shotCamera: false }))
     expect(loadSettings()).toEqual({ holdFeedback: true, mode: 'real', wind: false, shotCamera: false, sgMapBefore: false, course: '' })
   })
+  it('Commonwealth is the course shown as chosen until another is picked', () => {
+    render(<Settings onExit={() => {}} onEditBag={() => {}} />)
+    const radio = (n: RegExp) => screen.getByRole('radio', { name: n }) as HTMLInputElement
+    expect(radio(/commonwealth/i).checked).toBe(true)
+    expect(radio(/harrowgate/i).checked).toBe(false)
+    fireEvent.click(radio(/harrowgate/i))
+    expect(loadSettings().course).toBe('Harrowgate Pines Golf Club')
+    expect(radio(/harrowgate/i).checked).toBe(true)
+  })
   it('Edit bag routes to setup', () => {
     saveSettings({ holdFeedback: false, mode: 'real', wind: true, shotCamera: true, sgMapBefore: false, course: '' })
     const onEditBag = vi.fn()

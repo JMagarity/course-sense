@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { loadActiveRound, loadProfile, loadSettings } from '../storage'
-import { loadCourse } from '../course/course'
+import { loadCourse, settingsCourse } from '../course/course'
 import { loadTerrainBin } from '../course/terrainLoader'
 import { createEngineClient } from '../worker/createClient'
 import { BRAND } from './brand'
@@ -35,7 +35,7 @@ export function App({ client }: { client?: PlayClient } = {}) {
     const settings = loadSettings()
     const next = active && !active.finished
       ? { course: loadCourse(active.courseName), profile: active.profile, seed: active.seed, wind: active.wind ?? false, hole: active.holeIndex }
-      : { course: loadCourse(settings.course), profile: { ...profile, mode: settings.mode }, seed: nextSeed.current, wind: settings.wind, hole: 0 }
+      : { course: loadCourse(settingsCourse(settings.course)), profile: { ...profile, mode: settings.mode }, seed: nextSeed.current, wind: settings.wind, hole: 0 }
     void loadTerrainBin(next.course)
       .then(bin => warm(next.course, next.profile, next.seed, next.wind, bin ?? undefined, next.hole))
       .catch(() => {}) // only a head start: the round builds the hole itself if this fails

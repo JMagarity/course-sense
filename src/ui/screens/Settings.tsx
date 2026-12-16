@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { loadSettings, saveSettings, type Settings as SettingsState } from '../../storage'
-import { COURSE_NAMES, loadCourse } from '../../course/course'
+import { COURSE_NAMES, loadCourse, settingsCourse } from '../../course/course'
 
 type Props = { onExit: () => void; onEditBag: () => void }
 
@@ -17,9 +17,9 @@ export function Settings({ onExit, onEditBag }: Props) {
       <hr />
       <fieldset className="setting-group">
         <legend className="setting-name">Course</legend>
-        {COURSE_NAMES.map((name, i) => {
+        {COURSE_NAMES.map(name => {
           const c = loadCourse(name)
-          const checked = settings.course === name || (i === 0 && !COURSE_NAMES.includes(settings.course))
+          const checked = settingsCourse(settings.course) === name
           return (
             <label key={name} className="setting">
               <input type="radio" name="course" checked={checked} onChange={() => update({ course: name })} />

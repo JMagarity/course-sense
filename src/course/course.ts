@@ -85,8 +85,20 @@ export function validateCourse(c: Course): string[] {
 export const TERRAIN_URLS: Readonly<Record<string, string>> = { [commonwealthJson.name]: commonwealthTerrainUrl }
 
 const BUNDLED = [harrowgateJson, commonwealthJson] as unknown as Course[]
-/** Names of the bundled courses; the first is the default. */
+/** Names of the bundled courses; the first is the fallback for a saved round with an unknown name. */
 export const COURSE_NAMES: readonly string[] = BUNDLED.map(c => c.name)
+
+/** The course new rounds use until the player picks one in Settings. */
+export const DEFAULT_COURSE = 'Commonwealth National Golf Club'
+
+/**
+ * The course a new round uses for the course saved in settings: that course, or the default when
+ * none was picked (an empty setting) or it is no longer bundled. Saved rounds keep using
+ * `loadCourse`, whose fallback stays the first bundled course so old saves load as before.
+ */
+export function settingsCourse(name: string): string {
+  return COURSE_NAMES.includes(name) ? name : DEFAULT_COURSE
+}
 const checked = new Map<string, Course>()
 
 /**

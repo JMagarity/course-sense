@@ -37,9 +37,18 @@ describe('App rounds', () => {
   const client = { init: vi.fn(async () => {}), loadHole: vi.fn(async (_i: number) => {}), hit: vi.fn() }
   const profile = { handicap: 12, carryOverrides: {}, inBag: ['D', '7i', 'P'] as ClubId[], mode: 'real' as const }
 
+  it('New round with no course picked plays Commonwealth', () => {
+    saveProfile(profile)
+    saveSettings({ holdFeedback: false, mode: 'real', wind: true, shotCamera: true, sgMapBefore: false, course: '' })
+    render(<App client={client} />)
+    fireEvent.click(screen.getByRole('button', { name: /new round/i }))
+    expect(loadActiveRound()!.courseName).toBe('Commonwealth National Golf Club')
+  })
+
   it('New round saves a round in the settings mode and opens play', () => {
     saveProfile(profile)
-    saveSettings({ holdFeedback: false, mode: 'learning', wind: true, shotCamera: true, sgMapBefore: false, course: '' })
+    // Harrowgate has no terrain file, so its first hole starts without waiting for a fetch.
+    saveSettings({ holdFeedback: false, mode: 'learning', wind: true, shotCamera: true, sgMapBefore: false, course: 'Harrowgate Pines Golf Club' })
     render(<App client={client} />)
     fireEvent.click(screen.getByRole('button', { name: /new round/i }))
     const r = loadActiveRound()!
