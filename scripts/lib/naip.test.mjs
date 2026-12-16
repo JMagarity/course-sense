@@ -57,3 +57,14 @@ describe('fetchNaip sizes', () => {
     expect(new URL(urls[0]).searchParams.get('size')).toBe('1000,500')
   })
 })
+
+describe('a damaged cache', () => {
+  it('a cache file that is not JSON is fetched again instead of stopping the editor', async () => {
+    const b = base()
+    fs.writeFileSync(`${b}.jpg`, 'x'); fs.writeFileSync(`${b}.json`, '{ broken')
+    let calls = 0
+    const r = await fetchNaip(BBOX, b, { fetchFn: async () => { calls++; return jpeg() } })
+    expect(calls).toBe(1)
+    expect(r?.bbox).toEqual(BBOX)
+  })
+})

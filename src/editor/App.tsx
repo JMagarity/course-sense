@@ -12,7 +12,7 @@ const TOOLS: [Tool, string][] = [
 const EMPTY: EditorState = { edits: { version: 1, holeLines: [], areas: [], hidden: [], renumber: [] }, draft: null, past: [], dirty: false, auto: {} }
 
 async function post<T>(url: string, edits: Edits): Promise<T> {
-  const res = await fetch(url, { method: 'POST', body: JSON.stringify(edits) })
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(edits) })
   const body = await res.json()
   if (!res.ok) throw new Error(body.error ?? res.statusText)
   return body as T
@@ -55,8 +55,10 @@ export function App() {
 
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
+      // Inside the hole and par boxes, Ctrl+Z is the box's own undo, not the map's.
+      const typing = e.target instanceof HTMLInputElement
       if (e.key === 'Escape') { dispatch({ type: 'cancelDraft' }); setAsking(null) }
-      if (e.key === 'z' && (e.ctrlKey || e.metaKey)) dispatch({ type: 'undo' })
+      if (e.key === 'z' && (e.ctrlKey || e.metaKey) && !typing) dispatch({ type: 'undo' })
     }
     const leave = (e: BeforeUnloadEvent) => { if (state.dirty) e.preventDefault() }
     window.addEventListener('keydown', keys)

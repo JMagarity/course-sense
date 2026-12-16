@@ -26,7 +26,7 @@ async function start(refs = range(1, 17)) {
   server = await createEditorServer({ root, slug: 'mini', name: 'Mini Golf Club', withPage: false, deps: { fetchNaip: fakeNaip } })
   const { address, port } = await listenEditor(server, 0)
   const url = p => `http://127.0.0.1:${port}${p}`
-  const post = (p, body) => fetch(url(p), { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) })
+  const post = (p, body, headers = {}) => fetch(url(p), { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) })
   return { root, address, url, post, editsFile: path.join(root, 'courses', 'mini', 'edits.json') }
 }
 
@@ -92,5 +92,27 @@ describe('the course name and the import command', () => {
     const s = await start()
     const c = await (await fetch(s.url('/api/course'))).json()
     expect(c.importCommand).toMatch(/^npm run add-course -- --slug mini --bbox -?[\d.]+,-?[\d.]+,-?[\d.]+,-?[\d.]+ --name "Mini Golf Club" --yes$/)
+  })
+})
+
+describe('saves only from the editor page', () => {
+  const EDITS = { version: 1, holeLines: [], areas: [], hidden: [], renumber: [] }
+  it('a save that is not JSON (a plain cross-site form or no-cors fetch) is refused and writes nothing', async () => {
+    const s = await start()
+    const res = await s.post('/api/save', EDITS, { 'Content-Type': 'text/plain' })
+    expect(res.status).toBe(415)
+    expect(fs.existsSync(s.editsFile)).toBe(false)
+  })
+  it('a save from another website is refused and writes nothing', async () => {
+    const s = await start()
+    const res = await s.post('/api/save', EDITS, { Origin: 'https://example.com' })
+    expect(res.status).toBe(403)
+    expect(fs.existsSync(s.editsFile)).toBe(false)
+  })
+  it('a save from the page itself is written', async () => {
+    const s = await start()
+    const res = await s.post('/api/save', EDITS, { Origin: new URL(s.url('/')).origin })
+    expect(res.status).toBe(200)
+    expect(fs.existsSync(s.editsFile)).toBe(true)
   })
 })

@@ -77,6 +77,7 @@ export async function createEditorServer({ root, slug, name, withPage = true, de
   const round6 = v => Math.round(v * 1e6) / 1e6
   const imageBox = [minLon - padLon, minLat - padLat, maxLon + padLon, maxLat + padLat].map(round6)
   const importCommand = `npm run add-course -- --slug ${slug} --bbox ${[minLon, minLat, maxLon, maxLat].join(',')} --name "${name}" --yes`
+  console.log('Loading the aerial image (up to 45 s the first time)…')
   const image = await naip(imageBox, path.join(root, '.cache', 'imagery', slug))
   if (!image) console.warn('The aerial image could not be fetched; the editor works without it.')
 
@@ -99,6 +100,13 @@ export async function createEditorServer({ root, slug, name, withPage = true, de
       if (req.method === 'GET' && url.pathname === '/api/imagery') {
         if (!image || !fs.existsSync(image.file)) return send(res, 404, { error: 'no aerial image' })
         return send(res, 200, fs.readFileSync(image.file), 'image/jpeg')
+      }
+      if (req.method === 'POST') {
+        // Only the editor page may post: JSON only (a cross-site form or no-cors fetch cannot send it without a
+        // preflight this server never answers), and no Origin but this server's own.
+        if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return send(res, 415, { error: 'send JSON' })
+        const origin = req.headers.origin
+        if (origin && origin !== `http://${req.headers.host}`) return send(res, 403, { error: 'not from the editor page' })
       }
       if (req.method === 'POST' && url.pathname === '/api/check') {
         const edits = await editsFrom(req)

@@ -18,8 +18,10 @@ export const NAIP_URL = 'https://imagery.nationalmap.gov/arcgis/rest/services/US
 export async function fetchNaip(bbox, cacheBase, { fetchFn = fetch, timeoutMs = 45000, maxPx = 2500 } = {}) {
   const file = `${cacheBase}.jpg`, meta = `${cacheBase}.json`
   if (fs.existsSync(file) && fs.existsSync(meta)) {
-    const m = JSON.parse(fs.readFileSync(meta, 'utf8'))
-    if (JSON.stringify(m.bbox) === JSON.stringify(bbox)) return { file, ...m }
+    // A damaged cache file is fetched again.
+    let m = null
+    try { m = JSON.parse(fs.readFileSync(meta, 'utf8')) } catch { /* fetch again */ }
+    if (m && JSON.stringify(m.bbox) === JSON.stringify(bbox)) return { file, ...m }
   }
   const [minLon, minLat, maxLon, maxLat] = bbox
   const degrees = (maxLon - minLon) / (maxLat - minLat)

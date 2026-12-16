@@ -4,7 +4,7 @@ export interface CheckResult { status: 'PASS' | 'STOP'; stops: string[]; flags: 
 
 const row = (h: HoleStatus) => {
   if (h.state === 'missing') return `○ ${h.number}  — no line`
-  const info = `${h.par ? `par ${h.par}` : ''}${h.yards ? `  ${h.yards} yd` : ''}`
+  const info = `${h.par ? `par ${h.par}${h.parSource === 'guess' ? ' (guessed)' : ''}` : ''}${h.yards ? `  ${h.yards} yd` : ''}`
   return h.state === 'problem' ? `▲ ${h.number}  ${info}  ${h.problems[0].replace(/^hole \d+:? /i, '')}` : `● ${h.number}  ${info}  ok`
 }
 

@@ -17,7 +17,7 @@ const CHECK = {
   status: 'STOP', stops: ['hole 2: no tee area near its line (nearest is 300 yd away)'], flags: [], editsApplied: 0,
   holes: Array.from({ length: 18 }, (_, k) => (k === 1
     ? hole(2, { state: 'problem', problems: ['hole 2: no tee area near its line (nearest is 300 yd away)'] })
-    : k === 2 ? { number: 3, state: 'missing', problems: [] } : hole(k + 1))),
+    : k === 2 ? { number: 3, state: 'missing', problems: [] } : k === 3 ? hole(4, { parSource: 'guess' }) : hole(k + 1))),
 }
 
 let saved: Edits[]
@@ -140,5 +140,32 @@ describe('the course editor page', () => {
     fireEvent.pointerMove(map, { clientX: 100, clientY: 50 })
     fireEvent.pointerUp(map, { clientX: 100, clientY: 50 })
     expect(map.getAttribute('viewBox')).not.toBe(before)
+  })
+
+  it("the hole list says which pars were guessed from the length", async () => {
+    render(<App />)
+    expect(await screen.findByText(/^● 4 par 4 \(guessed\)/)).toBeTruthy()
+    expect(screen.getByText(/^● 5\s+par 4\s+360 yd/)).toBeTruthy()
+  })
+
+  it('Ctrl+Z while typing in the hole box does not undo the map', async () => {
+    render(<App />)
+    await screen.findByText('Mini Golf Club')
+    fireEvent.click(screen.getByRole('button', { name: 'Hole line' }))
+    const map = screen.getByTestId('map')
+    const line = (hole: string, finish: boolean) => {
+      fireEvent.click(map, { clientX: 500, clientY: 0, detail: 1 })
+      fireEvent.click(map, { clientX: 500, clientY: -400, detail: 1 })
+      fireEvent.doubleClick(map)
+      fireEvent.change(screen.getByLabelText('Hole'), { target: { value: hole } })
+      if (finish) fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+    }
+    line('3', true)
+    line('4', false)
+    fireEvent.keyDown(screen.getByLabelText('Hole'), { key: 'z', ctrlKey: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0].holeLines.map(l => l.hole)).toEqual([3])
   })
 })
