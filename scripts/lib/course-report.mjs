@@ -47,7 +47,7 @@ export function judgeCourse({ course, importFacts: i, terrainFacts: t, existing 
   for (const h of course.holes) {
     if (!hazardNearGreen(h)) flags.push(`hole ${h.number}: no bunker or water within ${HAZARD_NEAR_GREEN_YD} yd of the green (the map may be missing one)`)
   }
-  if (t.lidarProject === null) flags.push('trees from the map only (no lidar covers the course)')
+  if (t.skipped) { /* terrain not fetched: nothing to say about trees */ } else if (t.lidarProject === null) flags.push('trees from the map only (no lidar covers the course)')
   else course.holes.forEach((h, k) => { if (!t.treesFromLidar[k]) flags.push(`hole ${h.number}: no lidar; trees from the map`) })
   flags.push(...courseNotes(course))
   return { status: stops.length ? 'STOP' : 'PASS', stops, flags }
@@ -72,10 +72,11 @@ export function formatReport(course, judgement, i, t, sizes) {
   lines.push(row('Lengths', badLength.length ? `out of range for their par on holes ${badLength.join(', ')}` : 'all within range for their par'))
   const count = s => holes.filter(h => h.areas.some(a => a.surface === s)).length
   lines.push(row('Greens', `${count('green')}/${holes.length}   Tees ${count('tee')}/${holes.length}   Bunkers on ${count('bunker')} holes   Water on ${count('water')} holes`))
+  const NOT_CHECKED = 'not checked (the import stopped first)'
   const covered = t.elevationCoverage.filter(c => c >= MIN_ELEVATION_COVERAGE).length
-  lines.push(row('Elevation', `${covered}/${holes.length} holes (USGS 3DEP 1 m)`))
+  lines.push(row('Elevation', t.skipped ? NOT_CHECKED : `${covered}/${holes.length} holes (USGS 3DEP 1 m)`))
   const lidarHoles = t.treesFromLidar.filter(Boolean).length
-  lines.push(row('Trees', t.lidarProject
+  lines.push(row('Trees', t.skipped ? NOT_CHECKED : t.lidarProject
     ? `lidar on ${lidarHoles}/${holes.length} holes (${t.lidarProject}); map trees on ${holes.length - lidarHoles}`
     : 'map trees only (no lidar covers the course)'))
   lines.push(row('Size', `course ${size(sizes.courseBytes)} · terrain ${size(sizes.terrainBytes)}`))

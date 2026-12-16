@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "calibrate": "vitest run -c vitest.calibrate.config.ts",
-    "test:perf": "vitest run -c vitest.perf.config.ts"
+    "test:perf": "vitest run -c vitest.perf.config.ts",
+    "add-course": "tsx scripts/add-course.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.1",
@@ -29,6 +30,7 @@
     "fake-indexeddb": "^6.2.9",
     "jsdom": "^29.1.1",
     "laz-perf": "^0.0.7",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
     "vite-plugin-pwa": "^2.0.0",

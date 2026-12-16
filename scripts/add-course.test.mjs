@@ -1,0 +1,105 @@
+import { describe, it, expect } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { run } from './add-course.mjs'
+
+const MAP = fs.readFileSync('courses/commonwealth/map.osm', 'utf8')
+const RULES = fs.readFileSync('courses/commonwealth/rules.json', 'utf8')
+const candidate = (name = 'Commonwealth National Golf Club', i = 0) => ({
+  name, location: 'Horsham, PA', lat: 40.2, lon: -75.16, bbox: [-75.1715, 40.194, -75.1505, 40.2115], osmType: 'way', osmId: i,
+})
+
+/** A throwaway repository root, and fakes for everything that would touch the network or ask the user. */
+function setup({ candidates = [candidate()], map = MAP, answers = ['y'], slugWithMap } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'add-course-'))
+  fs.mkdirSync(path.join(root, 'src', 'course'), { recursive: true })
+  fs.mkdirSync(path.join(root, 'courses', 'commonwealth-national'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'courses', 'commonwealth-national', 'rules.json'), RULES)
+  if (slugWithMap) {
+    fs.mkdirSync(path.join(root, 'courses', slugWithMap), { recursive: true })
+    fs.writeFileSync(path.join(root, 'courses', slugWithMap, 'map.osm'), map)
+  }
+  const calls = { download: 0, terrain: 0 }
+  const out = []
+  const deps = {
+    root,
+    log: line => out.push(line),
+    searchCourses: async () => candidates,
+    downloadMap: async (_bbox, file) => { calls.download++; fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, map) },
+    addTerrain: async (coursePath) => {
+      calls.terrain++
+      const c = JSON.parse(fs.readFileSync(coursePath, 'utf8'))
+      const bin = path.join(path.dirname(coursePath), `${c.slug}.terrain.bin`)
+      fs.writeFileSync(bin, Buffer.alloc(16))
+      c.terrainFile = path.basename(bin)
+      fs.writeFileSync(coursePath, JSON.stringify(c))
+      const n = c.holes.length
+      return { elevationCoverage: Array(n).fill(1), lidarProject: 'TEST', treesFromLidar: Array(n).fill(true), binBytes: 16 }
+    },
+    prompt: async () => answers.shift() ?? '',
+  }
+  const appFiles = () => fs.readdirSync(path.join(root, 'src', 'course'))
+  const report = slug => fs.readFileSync(path.join(root, 'courses', slug, 'report.txt'), 'utf8')
+  return { root, deps, calls, out, appFiles, report }
+}
+
+describe('add-course', () => {
+  it('several matches with --yes lists them, stops, and writes nothing', async () => {
+    const s = setup({ candidates: [candidate('A Golf Club', 1), candidate('B Golf Club', 2)] })
+    expect(await run(['--yes', 'Some course'], s.deps)).toBe(1)
+    expect(s.out.join('\n')).toContain('1. A Golf Club — Horsham, PA')
+    expect(s.out.join('\n')).toContain('2. B Golf Club — Horsham, PA')
+    expect(s.appFiles()).toEqual([])
+    expect(s.calls.download).toBe(0)
+  })
+
+  it('a map with only 17 hole lines stops: the report says STOP, the app files are untouched, no terrain is fetched', async () => {
+    const s = setup({ map: MAP.replace('<tag k="ref" v="18"/>', '') })
+    expect(await run(['--yes', 'Commonwealth National'], s.deps)).toBe(1)
+    expect(s.report('commonwealth-national').split('\n')[0]).toMatch(/STOP$/)
+    expect(s.report('commonwealth-national')).toContain('hole 18 has no tee-to-green line on the map')
+    expect(s.appFiles()).toEqual([])
+    expect(s.calls.terrain).toBe(0)
+  })
+
+  it('a clean import passes: course and terrain go into src/course, the report says PASS, the map is kept', async () => {
+    const s = setup()
+    expect(await run(['--yes', 'Commonwealth National'], s.deps)).toBe(0)
+    expect(s.appFiles().sort()).toEqual(['commonwealth-national.json', 'commonwealth-national.terrain.bin'])
+    expect(s.report('commonwealth-national').split('\n')[0]).toMatch(/PASS$/)
+    const c = JSON.parse(fs.readFileSync(path.join(s.root, 'src', 'course', 'commonwealth-national.json'), 'utf8'))
+    expect(c).toMatchObject({ name: 'Commonwealth National Golf Club', slug: 'commonwealth-national', location: 'Horsham, PA' })
+    expect(fs.existsSync(path.join(s.root, 'courses', 'commonwealth-national', 'map.osm'))).toBe(true)
+  })
+
+  it('without --yes it asks before importing, and "n" stops with nothing written', async () => {
+    const s = setup({ answers: ['n'] })
+    expect(await run(['Commonwealth National'], s.deps)).toBe(1)
+    expect(s.calls.download).toBe(0)
+    expect(s.appFiles()).toEqual([])
+  })
+
+  it('re-importing a course reuses its saved map and keeps its name', async () => {
+    const s = setup({ slugWithMap: 'commonwealth' })
+    fs.writeFileSync(path.join(s.root, 'src', 'course', 'commonwealth.json'), JSON.stringify({ name: 'Commonwealth National Golf Club', holes: [] }))
+    fs.copyFileSync(path.join(s.root, 'courses', 'commonwealth-national', 'rules.json'), path.join(s.root, 'courses', 'commonwealth', 'rules.json'))
+    expect(await run(['--yes', '--slug', 'commonwealth', '--name', 'Something Else', 'Commonwealth National'], s.deps)).toBe(0)
+    expect(s.calls.download).toBe(0)
+    const c = JSON.parse(fs.readFileSync(path.join(s.root, 'src', 'course', 'commonwealth.json'), 'utf8'))
+    expect(c.name).toBe('Commonwealth National Golf Club')
+  })
+
+  it('a box too big for the map API stops before any download and suggests --bbox', async () => {
+    const s = setup({ candidates: [{ ...candidate(), bbox: [-75.6, 40.0, -75.0, 40.5] }] })
+    expect(await run(['--yes', 'Big club'], s.deps)).toBe(1)
+    expect(s.calls.download).toBe(0)
+    expect(s.out.join('\n')).toContain('--bbox')
+  })
+
+  it('no match says so and suggests --bbox', async () => {
+    const s = setup({ candidates: [] })
+    expect(await run(['--yes', 'Nowhere'], s.deps)).toBe(1)
+    expect(s.out.join('\n')).toMatch(/No golf course found.*--bbox/s)
+  })
+})

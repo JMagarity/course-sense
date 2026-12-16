@@ -81,4 +81,14 @@ describe('judgeCourse', () => {
     c.holes[0].pin = { x: c.holes[0].pin.x + 500, y: c.holes[0].pin.y }
     expect(judge(c).stops).toContain('Hole 1: pin is not inside a green area')
   })
+
+  it('when the import stopped before terrain, the report says elevation and trees were not checked', () => {
+    const skipped = { skipped: true, elevationCoverage: [], lidarProject: null, treesFromLidar: [], binBytes: 0 }
+    const i = importFacts({ missing: [18], found: nums.slice(0, 17) })
+    const j = judge(real(), i, skipped)
+    const report = formatReport(real(), j, i, skipped, { courseBytes: 1000, terrainBytes: 0 })
+    expect(report).toContain('Elevation  not checked (the import stopped first)')
+    expect(report).toContain('Trees      not checked (the import stopped first)')
+    expect(j.flags).not.toContain('trees from the map only (no lidar covers the course)')
+  })
 })
