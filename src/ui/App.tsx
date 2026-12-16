@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { loadActiveRound, loadProfile, loadSettings } from '../storage'
-import { loadCourse, settingsCourse } from '../course/course'
+import { ensureCourse, isCourseLoaded, resolveCourseName, settingsCourse } from '../course/course'
 import { loadTerrainBin } from '../course/terrainLoader'
 import { createEngineClient } from '../worker/createClient'
 import { BRAND } from './brand'
@@ -12,14 +12,43 @@ import { Setup } from './screens/Setup'
 import { newSeed, startRound } from './startRound'
 
 type View = 'home' | 'play' | 'history' | 'settings' | 'setup'
+/** A course being fetched before a round on it can open, or one whose fetch failed (with a way to try again). */
+type CourseGate = { name: string; failed: boolean; retry: () => void }
+
+/** The saved round to resume, if its course is already on hand. */
+const resumable = () => {
+  const r = loadActiveRound()
+  return r !== null && isCourseLoaded(r.courseName)
+}
 
 export function App({ client }: { client?: PlayClient } = {}) {
   const [profile, setProfile] = useState(loadProfile)
-  const [view, setView] = useState<View>(() => (loadActiveRound() ? 'play' : 'home'))
+  const [view, setView] = useState<View>(() => (resumable() ? 'play' : 'home'))
+  const [gate, setGate] = useState<CourseGate | null>(null)
   const engine = useRef<PlayClient | null>(client ?? null)
   /** The next round's seed, chosen ahead so its first hole can be built while the player is on the home screen. */
   const nextSeed = useRef(newSeed())
   const home = () => setView('home')
+
+  /** Runs `then` once the course is loaded: at once if it is, else after a fetch, showing Loading and, if the fetch fails, the error with Try again. */
+  const withCourse = (name: string, then: () => void) => {
+    const attempt = () => {
+      if (isCourseLoaded(name)) { setGate(null); then(); return }
+      const shown = resolveCourseName(name)
+      setGate({ name: shown, failed: false, retry: attempt })
+      ensureCourse(name).then(
+        () => { setGate(null); then() },
+        () => setGate({ name: shown, failed: true, retry: attempt }),
+      )
+    }
+    attempt()
+  }
+
+  // A saved round whose course this phone has not fetched yet opens once the course is loaded.
+  useEffect(() => {
+    const active = loadActiveRound()
+    if (profile && active && !isCourseLoaded(active.courseName)) withCourse(active.courseName, () => setView('play'))
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps -- once, on opening the app
 
   // On the home screen, get the engine ready for the round most likely next: the saved round's current hole
   // if there is one to resume, else hole 1 of the round "New round" will start (same course, bag, seed and
@@ -34,23 +63,39 @@ export function App({ client }: { client?: PlayClient } = {}) {
     const active = loadActiveRound()
     const settings = loadSettings()
     const next = active && !active.finished
-      ? { course: loadCourse(active.courseName), profile: active.profile, seed: active.seed, wind: active.wind ?? false, hole: active.holeIndex }
-      : { course: loadCourse(settingsCourse(settings.course)), profile: { ...profile, mode: settings.mode }, seed: nextSeed.current, wind: settings.wind, hole: 0 }
-    void loadTerrainBin(next.course)
-      .then(bin => warm(next.course, next.profile, next.seed, next.wind, bin ?? undefined, next.hole))
+      ? { courseName: active.courseName, profile: active.profile, seed: active.seed, wind: active.wind ?? false, hole: active.holeIndex }
+      : { courseName: settingsCourse(settings.course), profile: { ...profile, mode: settings.mode }, seed: nextSeed.current, wind: settings.wind, hole: 0 }
+    void ensureCourse(next.courseName)
+      .then(course => loadTerrainBin(course).then(bin => warm(course, next.profile, next.seed, next.wind, bin ?? undefined, next.hole)))
       .catch(() => {}) // only a head start: the round builds the hole itself if this fails
   }, [profile, view])
 
   const go = (t: HomeTarget) => {
     if (t === 'play' && profile) {
-      startRound(profile, nextSeed.current) // "New round" replaces any saved round
-      nextSeed.current = newSeed()
-    }
-    setView(t === 'resume' ? 'play' : t)
+      const seed = nextSeed.current
+      withCourse(settingsCourse(loadSettings().course), () => {
+        startRound(profile, seed) // "New round" replaces any saved round
+        nextSeed.current = newSeed()
+        setView('play')
+      })
+    } else if (t === 'resume') {
+      const active = loadActiveRound()
+      if (active) withCourse(active.courseName, () => setView('play'))
+    } else setView(t)
   }
 
   let body
-  if (!profile || view === 'setup') {
+  if (gate) {
+    body = gate.failed
+      ? (
+        <section className="course-gate" role="alert">
+          <p>Couldn't load {gate.name}. Check your connection and try again.</p>
+          <button className="primary" onClick={gate.retry}>Try again</button>
+          <button className="link" onClick={() => setGate(null)}>Back</button>
+        </section>
+      )
+      : <section className="course-gate" aria-live="polite"><p>Loading {gate.name}…</p></section>
+  } else if (!profile || view === 'setup') {
     body = <Setup initial={profile} onDone={() => { setProfile(loadProfile()); home() }} />
   } else if (view === 'play') {
     engine.current ??= createEngineClient() // started on the home screen where it can be, else here

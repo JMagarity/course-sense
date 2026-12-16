@@ -5,6 +5,7 @@ export default defineConfig({
   plugins: [react()],
   test: {
     environment: 'jsdom',
+    setupFiles: ['src/test/preloadCourses.ts'],
     exclude: ['**/node_modules/**', '**/dist/**', '**/*.calibrate.test.ts', '**/*.perf.test.ts'],
   },
 })

@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { App } from './App'
 import { loadActiveRound, saveActiveRound, saveProfile, saveSettings } from '../storage'
-import { loadCourse } from '../course/course'
+import { loadCourse, registerCourse, resetLoadedCourses } from '../course/course'
 import { newRound } from '../engine/round'
+import commonwealthJson from '../course/commonwealth.json'
+import type { Course } from '../engine/types'
 import type { ClubId } from '../engine/types'
 
 beforeEach(() => localStorage.clear())
@@ -86,5 +88,53 @@ describe('App rounds', () => {
     fireEvent.click(screen.getByRole('button', { name: /^home$/i }))
     fireEvent.click(screen.getByRole('button', { name: /resume round/i }))
     expect(loadActiveRound()!.seed).toBe(99)
+  })
+})
+
+describe('App course loading', () => {
+  const client = { init: vi.fn(async () => {}), loadHole: vi.fn(async (_i: number) => {}), hit: vi.fn() }
+  const profile = { handicap: 12, carryOverrides: {}, inBag: ['D', '7i', 'P'] as ClubId[], mode: 'real' as const }
+  const CW = 'Commonwealth National Golf Club'
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    registerCourse(commonwealthJson as unknown as Course) // the test setup preloads every course; put it back
+  })
+
+  it('resuming a round on a course this phone never fetched, while offline, shows the error and Try again; Try again online opens play', async () => {
+    saveProfile(profile)
+    const course = loadCourse(CW)
+    saveActiveRound(newRound(course, profile, 7, Date.now()))
+    resetLoadedCourses()
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
+    render(<App client={client} />)
+    expect(await screen.findByText(`Couldn't load ${CW}. Check your connection and try again.`)).toBeTruthy()
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => course })))
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
+    await waitFor(() => expect(screen.queryByText(/Couldn't load/)).toBeNull())
+    expect(screen.queryByText(/Loading/)).toBeNull()
+    await waitFor(() => expect(client.init).toHaveBeenCalled())
+  })
+
+  it('New round on a course not yet fetched shows Loading, then starts the round on it', async () => {
+    saveProfile(profile)
+    saveSettings({ holdFeedback: false, mode: 'real', wind: false, shotCamera: true, sgMapBefore: false, course: CW })
+    const course = loadCourse(CW)
+    resetLoadedCourses()
+    let release!: () => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(res => { release = () => res({ ok: true, status: 200, json: async () => course }) })))
+    render(<App client={client} />)
+    fireEvent.click(screen.getByRole('button', { name: /new round/i }))
+    expect(await screen.findByText(`Loading ${CW}…`)).toBeTruthy()
+    expect(loadActiveRound()).toBeNull()
+    release()
+    await waitFor(() => expect(loadActiveRound()?.courseName).toBe(CW))
+  })
+
+  it('a saved round on a course no longer listed resumes on the made-up course, without loading', () => {
+    saveProfile(profile)
+    const r = newRound(loadCourse(), profile, 7, Date.now())
+    saveActiveRound({ ...r, courseName: 'Gone Golf Club' })
+    render(<App client={client} />)
+    expect(screen.queryByText(/Loading|Couldn't load/)).toBeNull()
   })
 })
