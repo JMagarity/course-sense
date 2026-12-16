@@ -202,7 +202,8 @@ Validation (each a test, message checked with `toThrow(...)`):
     missing / duplicate / out-of-range lines worded as `judgeCourse` words them; otherwise the result is
     `judgeCourse` with terrain not checked (`{ skipped: true, elevationCoverage: [], lidarProject: null,
     treesFromLidar: [], binBytes: 0 }`). A hole is `problem` if it has `holeProblems` or a judge stop starting
-    `Hole <n>:` / `hole <n>:`; `missing` if in `facts.missing`.
+    `Hole <n>:` / `hole <n>:`, or its number is in `facts.duplicates` (problem text: the duplicate stop); `missing`
+    if in `facts.missing`.
 
 - [ ] **Step 1: Write the failing tests**: collect mode on a map whose holes 3 and 8 lack tees returns
   `holeProblems` for both (no throw) and 16 holes; `checkCourse` of the 18-hole miniMap is PASS with 18 `ok` holes;
@@ -271,14 +272,15 @@ Validation (each a test, message checked with `toThrow(...)`):
 - Consumes: `parseOsm`, `listFeatures` (1), `validateEdits`, `loadEdits`, `EditsError` (2), `checkCourse` (5),
   `fetchNaip` (6), `locateCourse` (7).
 - Produces: `createEditorServer({ root, slug, name, withPage = true, deps }) => Promise<http.Server>` (not yet
-  listening) and the CLI `npm run edit-course -- <slug | "name, town"> [--name "<name>"] [--port 5199]`.
+  listening), `listenEditor(server, port) => Promise<{ address: string, port: number }>` (binds `127.0.0.1`), and
+  the CLI `npm run edit-course -- <slug | "name, town"> [--name "<name>"] [--port 5199]`.
   An argument naming an existing `courses/<arg>/map.osm` is a slug; anything else goes through `locateCourse`.
   Name: `--name`, else `src/course/<slug>.json`'s name, else the slug. The CLI listens on `127.0.0.1` and prints
   `Course editor: http://localhost:5199/` and the add-course command to run after saving.
 - API (JSON):
   - `GET /api/course` → `{ slug, name, features: listFeatures(...), edits: Edits (empty v1 if no file),
-    imagery: { url: '/api/imagery', bbox, width, height } | null, center: { lat0, lon0 } }`. `center` is the map
-    box's middle; the image is fetched for the map box padded by 10% on each side.
+    imagery: { url: '/api/imagery', bbox, width, height } | null, center: { lat0, lon0 } }`. `center` is the middle of `map.osm`'s `<bounds>` (of its
+    nodes when it has none); the image is fetched for the map box padded by 10% on each side.
   - `GET /api/imagery` → the cached JPEG, 404 if none.
   - `POST /api/check` body `Edits` → `checkCourse(...)` result; invalid edits → 400 `{ error }`.
   - `POST /api/save` body `Edits` → validates, writes `courses/<slug>/edits.json` (2-space JSON, trailing newline)
@@ -355,7 +357,7 @@ Validation (each a test, message checked with `toThrow(...)`):
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `npm test`, `npx tsc -b`, `npm run build:pages` — all pass; `dist/` has no editor files
   (`grep -r "Imagery: USDA NAIP" dist` finds nothing).
-- [ ] **Step 5: Look at it**: add a `.claude/launch.json` entry `course-editor` running
+- [ ] **Step 5: Look at it**: add a `.claude/launch.json` entry `course-editor` (local, not committed) running
   `npm run edit-course -- talamore`, open it with the built-in browser preview, check the image, the map and hole 8's
   `▲` row; screenshot for Joey. Draw hole 8's tee in the preview, Check, confirm hole 8 turns `●`; do not Save
   (the saved fix is Joey's acceptance).
