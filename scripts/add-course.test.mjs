@@ -90,6 +90,16 @@ describe('add-course', () => {
     expect(c.name).toBe('Commonwealth National Golf Club')
   })
 
+  it('a different course whose name makes the same slug as a course in the app stops before downloading, and leaves that course alone', async () => {
+    const s = setup()
+    const other = JSON.stringify({ name: 'Commonwealth National Links', holes: [] })
+    fs.writeFileSync(path.join(s.root, 'src', 'course', 'commonwealth-national.json'), other)
+    expect(await run(['--yes', 'Commonwealth National'], s.deps)).toBe(1)
+    expect(s.out.join('\n')).toContain('commonwealth-national is already used by Commonwealth National Links; give this course its own with --slug')
+    expect(s.calls.download).toBe(0)
+    expect(fs.readFileSync(path.join(s.root, 'src', 'course', 'commonwealth-national.json'), 'utf8')).toBe(other)
+  })
+
   it('a box too big for the map API stops before any download and suggests --bbox', async () => {
     const s = setup({ candidates: [{ ...candidate(), bbox: [-75.6, 40.0, -75.0, 40.5] }] })
     expect(await run(['--yes', 'Big club'], s.deps)).toBe(1)

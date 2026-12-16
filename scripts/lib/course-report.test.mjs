@@ -65,6 +65,13 @@ describe('judgeCourse', () => {
     expect(judge(real(), importFacts(), terrainFacts(), [{ slug: 'commonwealth', name: 'Commonwealth National Golf Club' }]).stops).toEqual([])
   })
 
+  it("the importer's own warnings reach the report's notes (a guessed par is said once, by the report)", () => {
+    const notes = ['hole 4: line start not on a tee; used the nearest tee (12 yd away)', 'hole 9: par not mapped; 4 from its 380 yd']
+    const j = judge(real(), importFacts({ notes }))
+    expect(j.flags).toContain(notes[0])
+    expect(j.flags).not.toContain(notes[1])
+  })
+
   it('a guessed par is flagged with where to put the scorecard par', () => {
     const j = judge(real(), importFacts({ parSource: { ...importFacts().parSource, 7: 'guess' } }))
     expect(j.flags).toContain('hole 7: par 4 guessed from its length; put the scorecard par in courses/commonwealth/rules.json')

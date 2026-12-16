@@ -25,20 +25,24 @@ export function App({ client }: { client?: PlayClient } = {}) {
   const [profile, setProfile] = useState(loadProfile)
   const [view, setView] = useState<View>(() => (resumable() ? 'play' : 'home'))
   const [gate, setGate] = useState<CourseGate | null>(null)
+  /** Bumped when the player leaves a Loading or error screen, so a fetch that finishes afterwards does nothing. */
+  const gateRun = useRef(0)
   const engine = useRef<PlayClient | null>(client ?? null)
   /** The next round's seed, chosen ahead so its first hole can be built while the player is on the home screen. */
   const nextSeed = useRef(newSeed())
   const home = () => setView('home')
+  const leaveGate = () => { gateRun.current++; setGate(null); setView('home') }
 
   /** Runs `then` once the course is loaded: at once if it is, else after a fetch, showing Loading and, if the fetch fails, the error with Try again. */
   const withCourse = (name: string, then: () => void) => {
     const attempt = () => {
       if (isCourseLoaded(name)) { setGate(null); then(); return }
+      const run = ++gateRun.current
       const shown = resolveCourseName(name)
       setGate({ name: shown, failed: false, retry: attempt })
       ensureCourse(name).then(
-        () => { setGate(null); then() },
-        () => setGate({ name: shown, failed: true, retry: attempt }),
+        () => { if (run === gateRun.current) { setGate(null); then() } },
+        () => { if (run === gateRun.current) setGate({ name: shown, failed: true, retry: attempt }) },
       )
     }
     attempt()
@@ -91,10 +95,15 @@ export function App({ client }: { client?: PlayClient } = {}) {
         <section className="course-gate" role="alert">
           <p>Couldn't load {gate.name}. Check your connection and try again.</p>
           <button className="primary" onClick={gate.retry}>Try again</button>
-          <button className="link" onClick={() => setGate(null)}>Back</button>
+          <button className="link" onClick={leaveGate}>Back</button>
         </section>
       )
-      : <section className="course-gate" aria-live="polite"><p>Loading {gate.name}…</p></section>
+      : (
+        <section className="course-gate" aria-live="polite">
+          <p>Loading {gate.name}…</p>
+          <button className="link" onClick={leaveGate}>Back</button>
+        </section>
+      )
   } else if (!profile || view === 'setup') {
     body = <Setup initial={profile} onDone={() => { setProfile(loadProfile()); home() }} />
   } else if (view === 'play') {

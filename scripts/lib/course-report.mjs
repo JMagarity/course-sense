@@ -49,6 +49,9 @@ export function judgeCourse({ course, importFacts: i, terrainFacts: t, existing 
   }
   if (t.skipped) { /* terrain not fetched: nothing to say about trees */ } else if (t.lidarProject === null) flags.push('trees from the map only (no lidar covers the course)')
   else course.holes.forEach((h, k) => { if (!t.treesFromLidar[k]) flags.push(`hole ${h.number}: no lidar; trees from the map`) })
+  // The importer's own warnings (a line end off its tee or green, a hole outside the boundary). A guessed par is
+  // already flagged above, with where to put the scorecard par.
+  flags.push(...i.notes.filter(n => !/: par not mapped;/.test(n)))
   flags.push(...courseNotes(course))
   return { status: stops.length ? 'STOP' : 'PASS', stops, flags }
 }

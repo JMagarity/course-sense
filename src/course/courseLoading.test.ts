@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import commonwealthJson from './commonwealth.json'
-import { ensureCourse, isCourseLoaded, loadCourse, registerCourse, resetLoadedCourses } from './course'
+import { COURSE_FETCH_TIMEOUT_MS, ensureCourse, isCourseLoaded, loadCourse, registerCourse, resetLoadedCourses } from './course'
 import type { Course } from '../engine/types'
 
 const CW = 'Commonwealth National Golf Club'
@@ -32,6 +32,22 @@ describe('loading a course when it is picked', () => {
     vi.stubGlobal('fetch', retry)
     await expect(ensureCourse(CW)).resolves.toMatchObject({ name: CW })
     expect(retry).toHaveBeenCalledTimes(1)
+  })
+
+  it('a fetch that never answers (weak signal) gives up after COURSE_FETCH_TIMEOUT_MS with "Could not load …"', async () => {
+    resetLoadedCourses()
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', vi.fn((_url: string, init?: { signal?: AbortSignal }) => new Promise((_res, rej) => {
+        init?.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')))
+      })))
+      const p = ensureCourse(CW)
+      const settled = expect(p).rejects.toThrow(`Could not load ${CW}`)
+      await vi.advanceTimersByTimeAsync(COURSE_FETCH_TIMEOUT_MS)
+      await settled
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('an unknown name (a course since removed) resolves to the made-up course without fetching', async () => {

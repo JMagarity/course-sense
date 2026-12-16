@@ -103,6 +103,8 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
 
   // ---- holes ----
   const SIDE = 90, BEHIND = 30, PAST = 40
+  /** A line end further than this (yd) from every tee or green has none of its own: the nearest belongs to another hole. */
+  const NEAR_AREA_YD = 40
   const allLines = [...ways.values()].filter(w => w.tags.golf === 'hole' && w.tags.ref !== undefined)
   const inRange = ref => /^\d+$/.test(ref) && +ref >= 1 && +ref <= 18
   const holeLines = allLines.filter(w => inRange(w.tags.ref))
@@ -122,8 +124,9 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
     const near = (surface, p) => features.filter(f => f.surface === surface)
       .reduce((best, f) => { const d = inside(p, f.ring) ? 0 : dist(p, centroid(f.ring)); return !best || d < best.d ? { f, d } : best }, null)
     const teeF = near('tee', pts[0]), greenF = near('green', pts[pts.length - 1])
-    if (!teeF) throw new ImportStop(`hole ${number}: no tee area near its line`)
-    if (!greenF) throw new ImportStop(`hole ${number}: no green area near its line`)
+    const away = f => (f ? ` (nearest is ${Math.round(f.d)} yd away)` : '')
+    if (!teeF || teeF.d > NEAR_AREA_YD) throw new ImportStop(`hole ${number}: no tee area near its line${away(teeF)}`)
+    if (!greenF || greenF.d > NEAR_AREA_YD) throw new ImportStop(`hole ${number}: no green area near its line${away(greenF)}`)
     const teeG = teeF && teeF.d === 0 ? pts[0] : centroid(teeF.f.ring)
     const pinG = greenF && greenF.d === 0 ? pts[pts.length - 1] : centroid(greenF.f.ring)
     if (teeF.d > 0) notes.push(`hole ${number}: line start not on a tee; used the nearest tee (${Math.round(teeF.d)} yd away)`)

@@ -11,9 +11,10 @@ const stripGeo = v => {
 
 /**
  * A tiny made-up map: hole lines with the given refs, side by side, each ~365 yd north from a tee square to a
- * green square, inside one golf course boundary. `noTees` leaves the tee squares out.
+ * green square, inside one golf course boundary. `noTees` leaves the tee squares out; `startOff` starts every line
+ * that many degrees of latitude south of its tee (0.001 is about 120 yd).
  */
-function miniMap(refs, { noTees = false, noBoundary = false } = {}) {
+function miniMap(refs, { noTees = false, noBoundary = false, startOff = 0 } = {}) {
   let id = 1
   const nodes = [], ways = []
   const node = (lat, lon) => { nodes.push(`<node id="${id}" lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}"/>`); return id++ }
@@ -27,7 +28,7 @@ function miniMap(refs, { noTees = false, noBoundary = false } = {}) {
     const lon = -75 + k * 0.004
     if (!noTees) square(40, lon, 0.00005, '<tag k="golf" v="tee"/>')
     square(40.003, lon, 0.0001, '<tag k="golf" v="green"/>')
-    const t = node(40, lon), g = node(40.003, lon)
+    const t = node(40 - startOff, lon), g = node(40.003, lon)
     ways.push(`<way id="${id++}"><nd ref="${t}"/><nd ref="${g}"/><tag k="golf" v="hole"/><tag k="ref" v="${ref}"/><tag k="par" v="4"/></way>`)
   })
   return `<?xml version="1.0"?><osm>${nodes.join('')}${ways.join('')}</osm>`
@@ -77,6 +78,16 @@ describe('importOsm', () => {
   it('a hole line with no tee area anywhere stops with "hole 1: no tee area near its line"', () => {
     expect(() => importOsm(miniMap(['1'], { noTees: true }), { name: 'Mini', slug: 'mini' }))
       .toThrow(new ImportStop('hole 1: no tee area near its line'))
+  })
+
+  it('a line starting 120 yd from the nearest tee stops: that tee belongs to no line, or to another hole', () => {
+    expect(() => importOsm(miniMap(range(1, 18), { startOff: 0.001 }), { name: 'Mini' }))
+      .toThrow(/^hole 1: no tee area near its line \(nearest is 1\d\d yd away\)$/)
+  })
+
+  it('a line starting 22 yd short of its tee imports, with a note naming the gap', () => {
+    const { facts } = importOsm(miniMap(range(1, 18), { startOff: 0.00018 }), { name: 'Mini' })
+    expect(facts.notes.filter(n => n.startsWith('hole 1:'))).toEqual(['hole 1: line start not on a tee; used the nearest tee (22 yd away)'])
   })
 
   it('a map with no golf course boundary stops with "no golf course boundary in the map"', () => {

@@ -98,6 +98,12 @@ export async function run(argv, deps = {}) {
     if (!slug) { log('Give the course a name with --name when using --bbox.'); return 1 }
     const existing = existingCourses(courseDir)
     const mine = existing.find(e => e.slug === slug)
+    // A course already at this slug is re-imported only when asked for by --slug or when it is the same course by
+    // name; a different course whose name happens to make the same slug must not overwrite it.
+    if (mine && !opts.slug && name0 && mine.name !== name0) {
+      log(`${slug} is already used by ${mine.name}; give this course its own with --slug <slug>.`)
+      return 1
+    }
     const name = mine?.name ?? name0
     if (!name) { log('Give the course a name with --name when using --bbox.'); return 1 }
 

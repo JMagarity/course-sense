@@ -130,6 +130,24 @@ describe('App course loading', () => {
     await waitFor(() => expect(loadActiveRound()?.courseName).toBe(CW))
   })
 
+  it('Back on the Loading screen returns home, and a fetch that finishes afterwards does not start the round', async () => {
+    saveProfile(profile)
+    saveSettings({ holdFeedback: false, mode: 'real', wind: false, shotCamera: true, sgMapBefore: false, course: CW })
+    const course = loadCourse(CW)
+    resetLoadedCourses()
+    let release!: () => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(res => { release = () => res({ ok: true, status: 200, json: async () => course }) })))
+    render(<App client={client} />)
+    fireEvent.click(screen.getByRole('button', { name: /new round/i }))
+    expect(await screen.findByText(`Loading ${CW}…`)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /back/i }))
+    expect(screen.getByRole('button', { name: /new round/i })).toBeTruthy()
+    release()
+    await new Promise(r => setTimeout(r, 20))
+    expect(loadActiveRound()).toBeNull()
+    expect(screen.getByRole('button', { name: /new round/i })).toBeTruthy()
+  })
+
   it('a saved round on a course no longer listed resumes on the made-up course, without loading', () => {
     saveProfile(profile)
     const r = newRound(loadCourse(), profile, 7, Date.now())

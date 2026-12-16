@@ -38,6 +38,9 @@ export function resolveCourseName(name?: string): string {
   return name !== undefined && COURSE_NAMES.includes(name) ? name : COURSE_NAMES[0]
 }
 
+/** How long a course fetch may take before the player is told it failed (weak signal at the course). */
+export const COURSE_FETCH_TIMEOUT_MS = 15_000
+
 const loaded = new Map<string, Course>([[HARROWGATE.name, HARROWGATE]])
 const checked = new Map<string, Course>()
 const pending = new Map<string, Promise<Course>>()
@@ -71,14 +74,17 @@ export function ensureCourse(name?: string): Promise<Course> {
   const entry = COURSE_LIST.find(e => e.name === resolved)
   const url = entry && COURSE_URLS[`./${entry.slug}.json`]
   const p = (async () => {
+    const abort = new AbortController()
+    const timer = setTimeout(() => abort.abort(), COURSE_FETCH_TIMEOUT_MS)
     try {
       if (!url) throw new Error('no course file')
-      const res = await fetch(url)
+      const res = await fetch(url, { signal: abort.signal })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       registerCourse((await res.json()) as Course)
     } catch {
       throw new Error(`Could not load ${resolved}`)
     } finally {
+      clearTimeout(timer)
       pending.delete(resolved)
     }
     return loadCourse(resolved)
