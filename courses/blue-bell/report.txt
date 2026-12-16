@@ -1,0 +1,11 @@
+Blue Bell Country Club — Whitpain Township, PA           PASS
+  Holes      18 of 18 mapped as tee-to-green lines
+  Par        71  (map: 18 holes · rules.json: 0 · command line: 0 · guessed: 0)
+  Lengths    all within range for their par
+  Greens     18/18   Tees 18/18   Bunkers on 18 holes   Water on 7 holes
+  Elevation  18/18 holes (USGS 3DEP 1 m)
+  Trees      lidar on 18/18 holes (PA_17County_D24); map trees on 0
+  Size       course 363 KB · terrain 2.0 MB
+  Notes      hole 4: no bunker or water within 40 yd of the green (the map may be missing one)
+             hole 11: no bunker or water within 40 yd of the green (the map may be missing one)
+             hole 2: line start not on a tee; used the nearest tee (5 yd away)

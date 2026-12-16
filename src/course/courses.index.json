@@ -7,6 +7,16 @@
   "hash": "59fac13f7fb2bfc6"
  },
  {
+  "slug": "blue-bell",
+  "name": "Blue Bell Country Club",
+  "location": "Whitpain Township, PA",
+  "par": 71,
+  "holes": 18,
+  "source": "OpenStreetMap",
+  "attribution": "Data © OpenStreetMap contributors, ODbL 1.0 · Elevation and lidar: USGS 3D Elevation Program",
+  "hash": "3c9b4c111113c406"
+ },
+ {
   "slug": "commonwealth",
   "name": "Commonwealth National Golf Club",
   "location": "Horsham Township, PA",
