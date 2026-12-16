@@ -33,24 +33,25 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
   }
 
   // ---- projection: local yards around the course's middle ----
-  // The course's boundary: of the golf-course outlines in the download (plain ways, or multipolygon relations
-  // whose largest outer ring is taken), the one holding the most hole-line points; a neighbouring course in the same
-  // box must not supply the projection or the out-of-bounds line.
-  const outlines = [...ways.values()].filter(w => w.tags.leisure === 'golf_course' && w.nds.length >= 4).map(w => w.nds)
+  // The course's boundary: of the golf-course outlines in the download (plain ways, or multipolygon relations with
+  // all their outer rings: a course split by roads is mapped as several separate parcels), the one holding the most
+  // hole-line points; a neighbouring course in the same box must not supply the projection or the out-of-bounds line.
+  // An outline is a list of rings, each a list of node ids.
+  const outlines = [...ways.values()].filter(w => w.tags.leisure === 'golf_course' && w.nds.length >= 4).map(w => [w.nds])
   for (const r of relations) {
     if (r.tags.type !== 'multipolygon' || r.tags.leisure !== 'golf_course') continue
     const rings = assemble(r.members.filter(m => m.role === 'outer' && ways.has(m.ref)).map(m => ways.get(m.ref).nds))
-    if (rings.length) outlines.push(rings.reduce((big, ring) => (ring.length > big.length ? ring : big)))
+    if (rings.length) outlines.push(rings)
   }
   if (!outlines.length) throw new ImportStop('no golf course boundary in the map')
   const lineIds = [...ways.values()].filter(w => w.tags.golf === 'hole').flatMap(w => w.nds)
   const llPt = id => { const n = nodes.get(id); return n && { x: n.lon, y: n.lat } }
-  const holding = ids => {
-    const ring = ids.map(llPt).filter(Boolean)
-    return lineIds.map(llPt).filter(p => p && inside(p, ring)).length
+  const holding = outline => {
+    const rings = outline.map(ids => ids.map(llPt).filter(Boolean))
+    return lineIds.map(llPt).filter(p => p && rings.some(ring => inside(p, ring))).length
   }
-  const course = { nds: outlines.reduce((best, ids) => (holding(ids) > holding(best) ? ids : best)) }
-  const cLL = course.nds.map(id => nodes.get(id)).filter(Boolean)
+  const course = { rings: outlines.reduce((best, o) => (holding(o) > holding(best) ? o : best)) }
+  const cLL = course.rings.flat().map(id => nodes.get(id)).filter(Boolean)
   const lat0 = cLL.reduce((s, p) => s + p.lat, 0) / cLL.length
   const lon0 = cLL.reduce((s, p) => s + p.lon, 0) / cLL.length
   const { toXY } = makeProjection(lat0, lon0)
@@ -107,7 +108,7 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
     if (!s || usedAsOuter.has(w.id)) continue
     features.push({ surface: s, ring: ringOf(w.nds) })
   }
-  const courseRing = ringOf(course.nds)
+  const courseRings = course.rings.map(ringOf)
 
   // ---- geometry ----
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
@@ -163,18 +164,22 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
       const surface = f.surface === 'green' && f !== greenF.f ? 'fairway' : f.surface
       areas.push({ surface, points: ring.map(round1) })
     }
-    // OB: the bounds minus the course, as one ring with a zero-width cut to the course's outline
-    // (even-odd point-in-polygon reads it as the rectangle with the course taken out).
-    const courseIn = clipRect(courseRing.map(local), min, max)
+    // OB: the bounds minus the course, as one ring with a zero-width cut from the rectangle's corner to each of the
+    // course's parcels (even-odd point-in-polygon reads it as the rectangle with the parcels taken out); the land
+    // between parcels (a road) stays out of bounds.
     const rect = [{ x: min.x, y: min.y }, { x: max.x, y: min.y }, { x: max.x, y: max.y }, { x: min.x, y: max.y }]
-    if (courseIn.length < 3) notes.push(`hole ${number}: outside the course boundary?`)
-    else if (area(courseIn) < area(rect) - 1) {
-      const k = courseIn.reduce((bi, p, i) => (dist(p, rect[0]) < dist(courseIn[bi], rect[0]) ? i : bi), 0)
-      let loop = [...courseIn.slice(k), ...courseIn.slice(0, k), courseIn[k]]
-      // Wound against the rectangle, so a nonzero fill (the map's SVG, the 3D view's triangulation)
-      // also leaves the course open, not only the engine's even-odd test.
-      if (signedArea(loop) > 0) loop = [...loop].reverse()
-      areas.push({ surface: 'ob', points: [...rect, rect[0], ...loop].map(round1) })
+    const parcelsIn = courseRings.map(r => clipRect(r.map(local), min, max)).filter(r => r.length >= 3 && area(r) > 1)
+    if (!parcelsIn.length) notes.push(`hole ${number}: outside the course boundary?`)
+    else if (parcelsIn.reduce((sum, r) => sum + area(r), 0) < area(rect) - 1) {
+      const loops = parcelsIn.map(courseIn => {
+        const k = courseIn.reduce((bi, p, i) => (dist(p, rect[0]) < dist(courseIn[bi], rect[0]) ? i : bi), 0)
+        const loop = [...courseIn.slice(k), ...courseIn.slice(0, k), courseIn[k]]
+        // Wound against the rectangle, so a nonzero fill (the map's SVG, the 3D view's triangulation)
+        // also leaves the course open, not only the engine's even-odd test.
+        return signedArea(loop) > 0 ? [...loop].reverse() : loop
+      })
+      const cut = loops.flatMap((loop, i) => (i ? [rect[0], ...loop] : loop))
+      areas.push({ surface: 'ob', points: [...rect, rect[0], ...cut].map(round1) })
     }
     areas.sort((a, b) => ORDER.indexOf(a.surface) - ORDER.indexOf(b.surface))
     const len = Math.hypot(pin.x, pin.y)
