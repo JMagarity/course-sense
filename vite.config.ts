@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import { VitePWA } from 'vite-plugin-pwa'
+import { VitePWA, type VitePWAOptions } from 'vite-plugin-pwa'
 import { BRAND } from './src/ui/brand'
 import { MAX_PRECACHE_BYTES } from './src/course/precacheLimit'
 import { gridCacheVersion } from './scripts/grid-cache-version.mjs'
@@ -9,6 +9,25 @@ import { gridCacheVersion } from './scripts/grid-cache-version.mjs'
 const ACCENT = '#1d4d36'
 const PAPER = '#f6f1e6'
 
+/**
+ * The offline cache. The app itself (scripts, styles, fonts, icons) is downloaded at install. A real course's data
+ * and terrain (assets/<slug>-<hash>.json and .terrain.bin) are not, so the download does not grow with every course:
+ * each is kept on the phone the first time a round on it opens. Their names carry a content hash, so a kept copy
+ * never goes stale.
+ */
+export const workboxOptions: Partial<VitePWAOptions['workbox']> = {
+  // Everything the app needs, including the engine worker chunk (assets/engine.worker-*.js) and the fonts.
+  globPatterns: ['**/*.{js,css,html,woff2,png,webmanifest}'],
+  navigateFallback: 'index.html',
+  cleanupOutdatedCaches: true,
+  maximumFileSizeToCacheInBytes: MAX_PRECACHE_BYTES,
+  runtimeCaching: [{
+    urlPattern: /\/assets\/[^/]+\.(?:json|bin)$/,
+    handler: 'CacheFirst',
+    options: { cacheName: 'course-data', expiration: { maxEntries: 60 }, cacheableResponse: { statuses: [200] } },
+  }],
+}
+
 // GitHub Pages serves the app from /course-sense/ (`npm run build:pages`); everywhere else it is at the root.
 const PAGES_BASE = '/course-sense/'
 
@@ -16,7 +35,7 @@ export default defineConfig(({ command, mode }) => {
   const base = mode === 'pages' ? PAGES_BASE : '/'
   return {
     base,
-    // Saved value grids are dropped whenever the engine code or the course files change.
+    // Saved value grids are dropped whenever the engine code changes (each course's own hash covers its files).
     define: { __GRID_CACHE_VERSION__: JSON.stringify(gridCacheVersion(command === 'serve')) },
     plugins: [
       react(),
@@ -38,14 +57,7 @@ export default defineConfig(({ command, mode }) => {
             { src: 'icon-512-maskable.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
           ],
         },
-        workbox: {
-          // Everything the app needs, including the engine worker chunk (assets/engine.worker-*.js) and the fonts.
-          globPatterns: ['**/*.{js,css,html,woff2,png,webmanifest,bin}'],
-          navigateFallback: 'index.html',
-          cleanupOutdatedCaches: true,
-          // The terrain bin is ~2 MB, just under Workbox's 2 MiB default; keep headroom for re-imports and more courses.
-          maximumFileSizeToCacheInBytes: MAX_PRECACHE_BYTES,
-        },
+        workbox: workboxOptions,
       }),
     ],
   }

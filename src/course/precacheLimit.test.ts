@@ -1,21 +1,34 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { MAX_PRECACHE_BYTES } from './precacheLimit'
+import { workboxOptions } from '../../vite.config'
 
-type NodeFs = { readdirSync(p: string): string[]; statSync(p: string): { size: number } }
-const nodeFs = 'node:fs'
-const fs = (await import(/* @vite-ignore */ nodeFs)) as NodeFs
-const DIR = 'src/course'
-const bins = fs.readdirSync(DIR).filter(f => f.endsWith('.terrain.bin'))
+const courseRoute = () => {
+  const routes = workboxOptions.runtimeCaching ?? []
+  expect(routes).toHaveLength(1)
+  return routes[0]
+}
+const matches = (path: string) => {
+  const pattern = courseRoute().urlPattern
+  if (!(pattern instanceof RegExp)) throw new Error('the course route matches by a regular expression')
+  return pattern.test(`https://jmagarity.github.io${path}`)
+}
 
-describe('terrain bins vs the Workbox precache limit', () => {
-  it('finds at least one terrain bin', () => {
-    expect(bins.length).toBeGreaterThan(0)
+describe('course files in the offline cache', () => {
+  it('course data and terrain are not part of the app download (precache)', () => {
+    expect(workboxOptions.globPatterns?.join(',')).not.toMatch(/\bbin\b|\bjson\b/)
   })
 
-  for (const f of bins) {
-    it(`${f} is under maximumFileSizeToCacheInBytes (or it would drop out of the offline cache)`, () => {
-      expect(fs.statSync(`${DIR}/${f}`).size).toBeLessThan(MAX_PRECACHE_BYTES)
+  it('a course file is kept on the phone the first time it is fetched, under GitHub Pages or at the root', () => {
+    expect(courseRoute()).toMatchObject({
+      handler: 'CacheFirst',
+      options: { cacheName: 'course-data', expiration: { maxEntries: 60 }, cacheableResponse: { statuses: [200] } },
     })
-  }
+    expect(matches('/course-sense/assets/commonwealth-AbC123.terrain.bin')).toBe(true)
+    expect(matches('/assets/commonwealth-AbC123.json')).toBe(true)
+  })
+
+  it('app scripts are not in that cache (they are precached with the app)', () => {
+    expect(matches('/assets/index-AbC.js')).toBe(false)
+    expect(matches('/course-sense/manifest.webmanifest')).toBe(false)
+  })
 })
