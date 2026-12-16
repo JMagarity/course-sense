@@ -11,7 +11,8 @@
     "test": "vitest run",
     "calibrate": "vitest run -c vitest.calibrate.config.ts",
     "test:perf": "vitest run -c vitest.perf.config.ts",
-    "add-course": "tsx scripts/add-course.mjs"
+    "add-course": "tsx scripts/add-course.mjs",
+    "edit-course": "tsx scripts/edit-course.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.1",
