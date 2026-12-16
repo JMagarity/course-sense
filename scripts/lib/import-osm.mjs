@@ -15,11 +15,14 @@ export class ImportStop extends Error {}
  * @param {{ name: string, slug: string, pars?: Record<number, number>, rules?: object, edits?: object }} opts `pars`
  *   from the command line win over a drawn hole line's par (edits.json), which wins over `rules.pars`, which win over
  *   the map's par tags; `slug` names the course in messages. `edits` (validated, from scripts/lib/edits.mjs) are
- *   applied to the map before anything else; facts then carry `editsApplied` and the edits' notes.
+ *   applied to the map before anything else; facts then carry `editsApplied` and the edits' notes. With `collect`
+ *   (the course editor's Check) nothing throws: facts carry `stops` (no boundary) and `holeProblems` (hole number to
+ *   its tee/green messages), and a hole with a problem is left out of the course.
  * @returns {{ course: object, facts: { found: number[], missing: number[], duplicates: number[], outOfRange: string[],
  *   parSource: Record<number, 'command' | 'rules' | 'map' | 'guess'>, notes: string[] } }}
  */
-export function importOsm(xml, { name, pars: cliPars = {}, rules = {}, edits }) {
+export function importOsm(xml, { name, pars: cliPars = {}, rules = {}, edits, collect = false }) {
+  const stops = [], holeProblems = {}
   const drawnPars = Object.fromEntries((edits?.holeLines ?? []).filter(l => l.par).map(l => [l.hole, l.par]))
   const rulePars = { ...Object.fromEntries(Object.entries(rules.pars ?? {}).map(([k, v]) => [+k, +v])), ...drawnPars }
   const pars = { ...rulePars, ...cliPars }
@@ -39,15 +42,20 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {}, edits }) 
     const rings = assemble(r.members.filter(m => m.role === 'outer' && ways.has(m.ref)).map(m => ways.get(m.ref).nds))
     if (rings.length) outlines.push(rings)
   }
-  if (!outlines.length) throw new ImportStop('no golf course boundary in the map')
+  if (!outlines.length) {
+    if (!collect) throw new ImportStop('no golf course boundary in the map')
+    stops.push('no golf course boundary in the map')
+  }
   const lineIds = [...ways.values()].filter(w => w.tags.golf === 'hole').flatMap(w => w.nds)
   const llPt = id => { const n = nodes.get(id); return n && { x: n.lon, y: n.lat } }
   const holding = outline => {
     const rings = outline.map(ids => ids.map(llPt).filter(Boolean))
     return lineIds.map(llPt).filter(p => p && rings.some(ring => inside(p, ring))).length
   }
-  const course = { rings: outlines.reduce((best, o) => (holding(o) > holding(best) ? o : best)) }
-  const cLL = course.rings.flat().map(id => nodes.get(id)).filter(Boolean)
+  const course = { rings: outlines.length ? outlines.reduce((best, o) => (holding(o) > holding(best) ? o : best)) : [] }
+  // Without a boundary (collect mode only), the hole lines' middle, or the whole map's.
+  const centreIds = course.rings.length ? course.rings.flat() : lineIds.length ? lineIds : [...nodes.keys()]
+  const cLL = centreIds.map(id => nodes.get(id)).filter(Boolean)
   const lat0 = cLL.reduce((s, p) => s + p.lat, 0) / cLL.length
   const lon0 = cLL.reduce((s, p) => s + p.lon, 0) / cLL.length
   const { toXY } = makeProjection(lat0, lon0)
@@ -102,8 +110,15 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {}, edits }) 
       .reduce((best, f) => { const d = inside(p, f.ring) ? 0 : dist(p, centroid(f.ring)); return !best || d < best.d ? { f, d } : best }, null)
     const teeF = near('tee', pts[0]), greenF = near('green', pts[pts.length - 1])
     const away = f => (f ? ` (nearest is ${Math.round(f.d)} yd away)` : '')
-    if (!teeF || teeF.d > NEAR_AREA_YD) throw new ImportStop(`hole ${number}: no tee area near its line${away(teeF)}`)
-    if (!greenF || greenF.d > NEAR_AREA_YD) throw new ImportStop(`hole ${number}: no green area near its line${away(greenF)}`)
+    const problems = [
+      ...(!teeF || teeF.d > NEAR_AREA_YD ? [`hole ${number}: no tee area near its line${away(teeF)}`] : []),
+      ...(!greenF || greenF.d > NEAR_AREA_YD ? [`hole ${number}: no green area near its line${away(greenF)}`] : []),
+    ]
+    if (problems.length) {
+      if (!collect) throw new ImportStop(problems[0])
+      holeProblems[number] = problems
+      continue
+    }
     const teeG = teeF && teeF.d === 0 ? pts[0] : centroid(teeF.f.ring)
     const pinG = greenF && greenF.d === 0 ? pts[pts.length - 1] : centroid(greenF.f.ring)
     if (teeF.d > 0) notes.push(`hole ${number}: line start not on a tee; used the nearest tee (${Math.round(teeF.d)} yd away)`)
@@ -130,7 +145,7 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {}, edits }) 
     // between parcels (a road) stays out of bounds.
     const rect = [{ x: min.x, y: min.y }, { x: max.x, y: min.y }, { x: max.x, y: max.y }, { x: min.x, y: max.y }]
     const parcelsIn = courseRings.map(r => clipRect(r.map(local), min, max)).filter(r => r.length >= 3 && area(r) > 1)
-    if (!parcelsIn.length) notes.push(`hole ${number}: outside the course boundary?`)
+    if (!parcelsIn.length) { if (courseRings.length) notes.push(`hole ${number}: outside the course boundary?`) }
     else if (parcelsIn.reduce((sum, r) => sum + area(r), 0) < area(rect) - 1) {
       const loops = parcelsIn.map(courseIn => {
         const k = courseIn.reduce((bi, p, i) => (dist(p, rect[0]) < dist(courseIn[bi], rect[0]) ? i : bi), 0)
@@ -157,5 +172,5 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {}, edits }) 
   applyRules(holes, rules, { toXY, centrelines })
 
   const out = { name, source: 'OpenStreetMap', attribution: 'Data © OpenStreetMap contributors, ODbL 1.0', geo: { lat0, lon0 }, holes }
-  return { course: out, facts: { found, missing, duplicates, outOfRange, parSource, notes, ...(edits ? { editsApplied } : {}) } }
+  return { course: out, facts: { found, missing, duplicates, outOfRange, parSource, notes, ...(edits ? { editsApplied } : {}), ...(collect ? { stops, holeProblems } : {}) } }
 }
