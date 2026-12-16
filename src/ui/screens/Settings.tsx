@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { loadSettings, saveSettings, type Settings as SettingsState } from '../../storage'
-import { COURSE_NAMES, loadCourse, settingsCourse } from '../../course/course'
+import { settingsCourse } from '../../course/course'
+import { COURSE_LIST } from '../../course/courseIndex'
 
 type Props = { onExit: () => void; onEditBag: () => void }
 
@@ -17,8 +18,8 @@ export function Settings({ onExit, onEditBag }: Props) {
       <hr />
       <fieldset className="setting-group">
         <legend className="setting-name">Course</legend>
-        {COURSE_NAMES.map(name => {
-          const c = loadCourse(name)
+        {COURSE_LIST.map(c => {
+          const name = c.name
           const checked = settingsCourse(settings.course) === name
           return (
             <label key={name} className="setting">
@@ -26,7 +27,7 @@ export function Settings({ onExit, onEditBag }: Props) {
               <span>
                 <span className="setting-name">{name}</span>
                 <span className="muted block">
-                  {c.source ? `Real course, par ${c.holes.reduce((t, h) => t + h.par, 0)}. ${c.attribution ?? ''}.` : 'Made-up practice course.'}
+                  {c.source ? `Real course${c.location ? ` in ${c.location}` : ''}, par ${c.par}. ${c.attribution ?? ''}.` : 'Made-up practice course.'}
                   {' '}Takes effect from your next round.
                 </span>
               </span>

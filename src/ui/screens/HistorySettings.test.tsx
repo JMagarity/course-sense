@@ -122,3 +122,11 @@ describe('Home new round', () => {
     expect(onGo).not.toHaveBeenCalledWith('play')
   })
 })
+
+describe('Settings course list', () => {
+  it('shows each real course with its town and par from the course list', () => {
+    render(<Settings onExit={() => {}} onEditBag={() => {}} />)
+    expect(screen.getByText(/Real course.*, par 71\./)).toBeTruthy() // the town joins once Commonwealth is re-imported (Task 6)
+    expect(screen.getByText(/Made-up practice course\./)).toBeTruthy()
+  })
+})

@@ -1,0 +1,18 @@
+[
+ {
+  "slug": "harrowgate",
+  "name": "Harrowgate Pines Golf Club",
+  "par": 72,
+  "holes": 18,
+  "hash": "59fac13f7fb2bfc6"
+ },
+ {
+  "slug": "commonwealth",
+  "name": "Commonwealth National Golf Club",
+  "par": 71,
+  "holes": 18,
+  "source": "OpenStreetMap",
+  "attribution": "Data © OpenStreetMap contributors, ODbL 1.0 · Elevation and lidar: USGS 3D Elevation Program",
+  "hash": "f78802f4fb936d88"
+ }
+]

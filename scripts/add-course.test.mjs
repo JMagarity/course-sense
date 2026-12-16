@@ -66,7 +66,7 @@ describe('add-course', () => {
   it('a clean import passes: course and terrain go into src/course, the report says PASS, the map is kept', async () => {
     const s = setup()
     expect(await run(['--yes', 'Commonwealth National'], s.deps)).toBe(0)
-    expect(s.appFiles().sort()).toEqual(['commonwealth-national.json', 'commonwealth-national.terrain.bin'])
+    expect(s.appFiles().sort()).toEqual(['commonwealth-national.json', 'commonwealth-national.terrain.bin', 'courses.index.json'])
     expect(s.report('commonwealth-national').split('\n')[0]).toMatch(/PASS$/)
     const c = JSON.parse(fs.readFileSync(path.join(s.root, 'src', 'course', 'commonwealth-national.json'), 'utf8'))
     expect(c).toMatchObject({ name: 'Commonwealth National Golf Club', slug: 'commonwealth-national', location: 'Horsham, PA' })

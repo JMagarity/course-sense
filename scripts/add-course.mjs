@@ -18,6 +18,7 @@ import { importOsm, ImportStop } from './lib/import-osm.mjs'
 import { addTerrain } from './lib/add-terrain.mjs'
 import { loadRules } from './lib/rules.mjs'
 import { judgeCourse, formatReport } from './lib/course-report.mjs'
+import { writeCourseIndex } from './lib/course-index.mjs'
 
 const USAGE = 'usage: npm run add-course -- "<course name, town>" [--bbox minLon,minLat,maxLon,maxLat] [--name "<name>"] [--slug <slug>] [--pars 6=4,7=4] [--yes] [--no-trees] [--refresh]'
 const VALUE_FLAGS = new Set(['--bbox', '--name', '--slug', '--pars'])
@@ -159,6 +160,7 @@ export async function run(argv, deps = {}) {
     fs.mkdirSync(courseDir, { recursive: true })
     fs.copyFileSync(buildJson, path.join(courseDir, `${slug}.json`))
     fs.copyFileSync(buildBin, path.join(courseDir, path.basename(buildBin)))
+    writeCourseIndex(courseDir)
     log(`${name} is in src/course/${slug}.json. Commit it with courses/${slug}/.`)
     return 0
   } catch (e) {

@@ -10,6 +10,7 @@ import { GRID_SEED } from '../engine/calibration'
 import { attachTerrain } from '../engine/terrain'
 import { CALM, holeWind, type Wind } from '../engine/wind'
 import { gridKey, openIdbGridStore, type GridStore } from './gridStore'
+import { gridCourseKey } from '../course/courseIndex'
 import type { WorkerIn, WorkerOut } from './messages'
 
 /** The next hole's grid, built a slice at a time while the player plays this one. */
@@ -69,7 +70,7 @@ const seedFor = (s: State, i: number) => GRID_SEED + s.course.holes[i].number
 function keyFor(s: State, i: number): string | null {
   if (!s.store || version === null) return null
   const hole = s.course.holes[i]
-  return gridKey({ version, course: s.course.name, terrain: s.terrain, holeNumber: hole.number, profile: s.profile, wind: windFor(s, hole) })
+  return gridKey({ version, course: gridCourseKey(s.course.name), terrain: s.terrain, holeNumber: hole.number, profile: s.profile, wind: windFor(s, hole) })
 }
 
 async function savedGrid(s: State, i: number): Promise<ValueGrid | undefined> {

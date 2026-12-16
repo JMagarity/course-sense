@@ -1,15 +1,20 @@
 import type { Course } from '../engine/types'
-import harrowgateJson from './harrowgate.json'
-import commonwealthJson from './commonwealth.json'
-import commonwealthTerrainUrl from './commonwealth.terrain.bin?url'
+import { COURSE_LIST } from './courseIndex'
+
+// Every course file in this folder joins the app (scripts/add-course.mjs puts them here); the generated list
+// decides the order, the made-up course first.
+const FILES = import.meta.glob<Course>(['./*.json', '!./courses.index.json'], { eager: true, import: 'default' })
+const BINS = import.meta.glob<string>('./*.terrain.bin', { eager: true, query: '?url', import: 'default' })
 
 export { FEATURE_TAGS, courseNotes, validateCourse, validateHole } from './validate'
 import { validateCourse } from './validate'
 
 /** Where each real course's terrain file is served from (an asset URL, precached by the service worker), by course name. */
-export const TERRAIN_URLS: Readonly<Record<string, string>> = { [commonwealthJson.name]: commonwealthTerrainUrl }
+export const TERRAIN_URLS: Readonly<Record<string, string>> = Object.fromEntries(
+  Object.values(FILES).filter(c => c.terrainFile && BINS[`./${c.terrainFile}`]).map(c => [c.name, BINS[`./${c.terrainFile}`]]),
+)
 
-const BUNDLED = [harrowgateJson, commonwealthJson] as unknown as Course[]
+const BUNDLED: Course[] = COURSE_LIST.map(e => FILES[`./${e.slug}.json`]).filter((c): c is Course => c !== undefined)
 /** Names of the bundled courses; the first is the fallback for a saved round with an unknown name. */
 export const COURSE_NAMES: readonly string[] = BUNDLED.map(c => c.name)
 
