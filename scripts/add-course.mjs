@@ -82,6 +82,12 @@ export async function run(argv, deps = {}) {
   let opts
   try { opts = parseArgs(argv) } catch (e) { log(`${e.message}\n${USAGE}`); return 1 }
   if (!opts.query && !opts.bbox) { log(USAGE); return 1 }
+  const cliPars = {}
+  for (const kv of (opts.pars ?? '').split(',').filter(Boolean)) {
+    const m = /^(\d{1,2})=([345])$/.exec(kv.trim())
+    if (!m || +m[1] < 1 || +m[1] > 18) { log(`--pars wants hole=par pairs like 6=4,7=3 (holes 1-18, par 3-5); "${kv}" is not one`); return 1 }
+    cliPars[+m[1]] = +m[2]
+  }
 
   const courseDir = path.join(root, 'src', 'course')
   try {
@@ -104,6 +110,11 @@ export async function run(argv, deps = {}) {
       log(`${slug} is already used by ${mine.name}; give this course its own with --slug <slug>.`)
       return 1
     }
+    const twin = existing.find(e => e.slug !== slug && e.name === name0)
+    if (twin) {
+      log(`${name0} is already in the app as ${twin.slug}; to re-import it, run again with --slug ${twin.slug}`)
+      return 1
+    }
     const name = mine?.name ?? name0
     if (!name) { log('Give the course a name with --name when using --bbox.'); return 1 }
 
@@ -121,7 +132,6 @@ export async function run(argv, deps = {}) {
     } else log(`Using the saved map in courses/${slug}/map.osm`)
 
     // Import, then check before spending a download on terrain.
-    const cliPars = Object.fromEntries((opts.pars ?? '').split(',').filter(Boolean).map(kv => kv.split('=').map(Number)))
     const rules = loadRules(path.join(folder, 'rules.json'))
     const report = (course, judgement, importFacts, terrainFacts, sizes) => {
       const text = formatReport(course, judgement, importFacts, terrainFacts, sizes)
@@ -156,7 +166,14 @@ export async function run(argv, deps = {}) {
     const buildJson = path.join(build, `${slug}.json`)
     fs.writeFileSync(buildJson, JSON.stringify(course))
     log('Adding elevation and trees (the first run for a course downloads the lidar, which can take a while)…')
-    const terrainFacts = await terrain(buildJson, { withTrees: opts.trees, log: line => log(`  ${line}`) })
+    let terrainFacts
+    try {
+      terrainFacts = await terrain(buildJson, { withTrees: opts.trees, log: line => log(`  ${line}`) })
+    } catch (e) {
+      const stopped = { status: 'STOP', stops: [`elevation and trees could not be added: ${e.message}`], flags: first.flags }
+      report(course, stopped, imported.facts, notChecked, { courseBytes: JSON.stringify(course).length, terrainBytes: 0 })
+      return 1
+    }
     const done = JSON.parse(fs.readFileSync(buildJson, 'utf8'))
     const buildBin = path.join(build, done.terrainFile ?? `${slug}.terrain.bin`)
     const judgement = judgeCourse({ course: done, importFacts: imported.facts, terrainFacts, existing })

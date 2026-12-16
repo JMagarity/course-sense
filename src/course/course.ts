@@ -1,5 +1,6 @@
 import type { Course } from '../engine/types'
 import { COURSE_LIST } from './courseIndex'
+import { noteCourseFile } from './courseFiles'
 import harrowgateJson from './harrowgate.json'
 
 export { FEATURE_TAGS, courseNotes, validateCourse, validateHole } from './validate'
@@ -37,6 +38,9 @@ export function settingsCourse(name: string): string {
 export function resolveCourseName(name?: string): string {
   return name !== undefined && COURSE_NAMES.includes(name) ? name : COURSE_NAMES[0]
 }
+
+/** A course file arrived but the app's course checks reject it: fetching it again will not help. */
+export class CourseDataError extends Error {}
 
 /** How long a course fetch may take before the player is told it failed (weak signal at the course). */
 export const COURSE_FETCH_TIMEOUT_MS = 15_000
@@ -81,13 +85,19 @@ export function ensureCourse(name?: string): Promise<Course> {
       const res = await fetch(url, { signal: abort.signal })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       registerCourse((await res.json()) as Course)
+      noteCourseFile(url)
     } catch {
       throw new Error(`Could not load ${resolved}`)
     } finally {
       clearTimeout(timer)
       pending.delete(resolved)
     }
-    return loadCourse(resolved)
+    try {
+      return loadCourse(resolved)
+    } catch {
+      loaded.delete(resolved)
+      throw new CourseDataError(`${resolved}'s course data has a problem`)
+    }
   })()
   pending.set(resolved, p)
   return p

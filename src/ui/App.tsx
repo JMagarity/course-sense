@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { loadActiveRound, loadProfile, loadSettings } from '../storage'
-import { ensureCourse, isCourseLoaded, resolveCourseName, settingsCourse } from '../course/course'
+import { CourseDataError, ensureCourse, isCourseLoaded, resolveCourseName, settingsCourse } from '../course/course'
 import { loadTerrainBin } from '../course/terrainLoader'
 import { createEngineClient } from '../worker/createClient'
 import { BRAND } from './brand'
@@ -13,7 +13,7 @@ import { newSeed, startRound } from './startRound'
 
 type View = 'home' | 'play' | 'history' | 'settings' | 'setup'
 /** A course being fetched before a round on it can open, or one whose fetch failed (with a way to try again). */
-type CourseGate = { name: string; failed: boolean; retry: () => void }
+type CourseGate = { name: string; failed: boolean; badData?: boolean; retry: () => void }
 
 /** The saved round to resume, if its course is already on hand. */
 const resumable = () => {
@@ -42,7 +42,7 @@ export function App({ client }: { client?: PlayClient } = {}) {
       setGate({ name: shown, failed: false, retry: attempt })
       ensureCourse(name).then(
         () => { if (run === gateRun.current) { setGate(null); then() } },
-        () => { if (run === gateRun.current) setGate({ name: shown, failed: true, retry: attempt }) },
+        e => { if (run === gateRun.current) setGate({ name: shown, failed: true, badData: e instanceof CourseDataError, retry: attempt }) },
       )
     }
     attempt()
@@ -93,7 +93,9 @@ export function App({ client }: { client?: PlayClient } = {}) {
     body = gate.failed
       ? (
         <section className="course-gate" role="alert">
-          <p>Couldn't load {gate.name}. Check your connection and try again.</p>
+          <p>{gate.badData
+            ? `${gate.name}'s course data has a problem. Pick another course in Settings, or try again after the app updates.`
+            : `Couldn't load ${gate.name}. Check your connection and try again.`}</p>
           <button className="primary" onClick={gate.retry}>Try again</button>
           <button className="link" onClick={leaveGate}>Back</button>
         </section>

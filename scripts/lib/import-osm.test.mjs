@@ -12,18 +12,23 @@ const stripGeo = v => {
 /**
  * A tiny made-up map: hole lines with the given refs, side by side, each ~365 yd north from a tee square to a
  * green square, inside one golf course boundary. `noTees` leaves the tee squares out; `startOff` starts every line
- * that many degrees of latitude south of its tee (0.001 is about 120 yd).
+ * that many degrees of latitude south of its tee (0.001 is about 120 yd). `neighbour` puts another golf course's
+ * boundary first in the file, 2 km away; `boundaryRelation` maps this course's boundary as a multipolygon relation.
  */
-function miniMap(refs, { noTees = false, noBoundary = false, startOff = 0 } = {}) {
+function miniMap(refs, { noTees = false, noBoundary = false, startOff = 0, neighbour = false, boundaryRelation = false } = {}) {
   let id = 1
-  const nodes = [], ways = []
+  const nodes = [], ways = [], relations = []
   const node = (lat, lon) => { nodes.push(`<node id="${id}" lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}"/>`); return id++ }
   const square = (lat, lon, d, tags) => {
     const a = node(lat - d, lon - d), b = node(lat - d, lon + d), c = node(lat + d, lon + d), e = node(lat + d, lon - d)
     ways.push(`<way id="${id++}">${[a, b, c, e, a].map(n => `<nd ref="${n}"/>`).join('')}${tags}</way>`)
   }
   const span = refs.length * 0.004
-  if (!noBoundary) square(40.0015, -75 + span / 2, Math.max(span, 0.01), '<tag k="leisure" v="golf_course"/>')
+  if (neighbour) square(40.02, -75, 0.003, '<tag k="leisure" v="golf_course"/>')
+  if (boundaryRelation) {
+    square(40.0015, -75 + span / 2, Math.max(span, 0.01), '')
+    relations.push(`<relation id="${id++}"><member type="way" ref="${id - 2}" role="outer"/><tag k="type" v="multipolygon"/><tag k="leisure" v="golf_course"/></relation>`)
+  } else if (!noBoundary) square(40.0015, -75 + span / 2, Math.max(span, 0.01), '<tag k="leisure" v="golf_course"/>')
   refs.forEach((ref, k) => {
     const lon = -75 + k * 0.004
     if (!noTees) square(40, lon, 0.00005, '<tag k="golf" v="tee"/>')
@@ -31,7 +36,7 @@ function miniMap(refs, { noTees = false, noBoundary = false, startOff = 0 } = {}
     const t = node(40 - startOff, lon), g = node(40.003, lon)
     ways.push(`<way id="${id++}"><nd ref="${t}"/><nd ref="${g}"/><tag k="golf" v="hole"/><tag k="ref" v="${ref}"/><tag k="par" v="4"/></way>`)
   })
-  return `<?xml version="1.0"?><osm>${nodes.join('')}${ways.join('')}</osm>`
+  return `<?xml version="1.0"?><osm>${nodes.join('')}${ways.join('')}${relations.join('')}</osm>`
 }
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => String(a + i))
 
@@ -88,6 +93,18 @@ describe('importOsm', () => {
   it('a line starting 22 yd short of its tee imports, with a note naming the gap', () => {
     const { facts } = importOsm(miniMap(range(1, 18), { startOff: 0.00018 }), { name: 'Mini' })
     expect(facts.notes.filter(n => n.startsWith('hole 1:'))).toEqual(['hole 1: line start not on a tee; used the nearest tee (22 yd away)'])
+  })
+
+  it("with a neighbouring course's boundary first in the map, the boundary holding the hole lines is used", () => {
+    const { course, facts } = importOsm(miniMap(range(1, 18), { neighbour: true }), { name: 'Mini' })
+    expect(course.geo).toEqual(importOsm(miniMap(range(1, 18)), { name: 'Mini' }).course.geo)
+    expect(facts.notes.filter(n => /outside the course boundary/.test(n))).toEqual([])
+  })
+
+  it('a boundary mapped as a multipolygon relation is recognised', () => {
+    const { course, facts } = importOsm(miniMap(range(1, 18), { boundaryRelation: true }), { name: 'Mini' })
+    expect(course.geo).toEqual(importOsm(miniMap(range(1, 18)), { name: 'Mini' }).course.geo)
+    expect(facts.notes.filter(n => /outside the course boundary/.test(n))).toEqual([])
   })
 
   it('a map with no golf course boundary stops with "no golf course boundary in the map"', () => {

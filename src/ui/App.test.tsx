@@ -148,6 +148,18 @@ describe('App course loading', () => {
     expect(screen.getByRole('button', { name: /new round/i })).toBeTruthy()
   })
 
+  it('a course whose data has a problem says so, without blaming the connection', async () => {
+    saveProfile(profile)
+    saveSettings({ holdFeedback: false, mode: 'real', wind: false, shotCamera: true, sgMapBefore: false, course: CW })
+    const course = loadCourse(CW)
+    resetLoadedCourses()
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ...course, holes: [] }) })))
+    render(<App client={client} />)
+    fireEvent.click(screen.getByRole('button', { name: /new round/i }))
+    expect(await screen.findByText(`${CW}'s course data has a problem. Pick another course in Settings, or try again after the app updates.`)).toBeTruthy()
+    expect(screen.queryByText(/connection/)).toBeNull()
+  })
+
   it('a saved round on a course no longer listed resumes on the made-up course, without loading', () => {
     saveProfile(profile)
     const r = newRound(loadCourse(), profile, 7, Date.now())

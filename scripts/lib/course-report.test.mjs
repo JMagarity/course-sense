@@ -40,6 +40,13 @@ describe('judgeCourse', () => {
     expect(j.stops).toContain('hole 18 has no tee-to-green line on the map')
   })
 
+  it('with half the holes or more missing, the stops suggest the map box is wrong and --bbox', () => {
+    const missing = nums.slice(6)
+    const j = judge(real(), importFacts({ missing, found: nums.slice(0, 6) }))
+    expect(j.stops).toContain('12 holes missing: the map box may be too small or in the wrong place; give the course\'s box with --bbox minLon,minLat,maxLon,maxLat')
+    expect(judge(real(), importFacts({ missing: [18], found: nums.slice(0, 17) })).stops.join('\n')).not.toMatch(/--bbox/)
+  })
+
   it('duplicate and out-of-range hole lines stop the import', () => {
     const j = judge(real(), importFacts({ duplicates: [4], outOfRange: ['10A'] }))
     expect(j.stops).toContain('hole 4 has more than one line on the map')

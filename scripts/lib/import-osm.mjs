@@ -33,8 +33,23 @@ export function importOsm(xml, { name, pars: cliPars = {}, rules = {} }) {
   }
 
   // ---- projection: local yards around the course's middle ----
-  const course = [...ways.values()].find(w => w.tags.leisure === 'golf_course')
-  if (!course) throw new ImportStop('no golf course boundary in the map')
+  // The course's boundary: of the golf-course outlines in the download (plain ways, or multipolygon relations
+  // whose largest outer ring is taken), the one holding the most hole-line points; a neighbouring course in the same
+  // box must not supply the projection or the out-of-bounds line.
+  const outlines = [...ways.values()].filter(w => w.tags.leisure === 'golf_course' && w.nds.length >= 4).map(w => w.nds)
+  for (const r of relations) {
+    if (r.tags.type !== 'multipolygon' || r.tags.leisure !== 'golf_course') continue
+    const rings = assemble(r.members.filter(m => m.role === 'outer' && ways.has(m.ref)).map(m => ways.get(m.ref).nds))
+    if (rings.length) outlines.push(rings.reduce((big, ring) => (ring.length > big.length ? ring : big)))
+  }
+  if (!outlines.length) throw new ImportStop('no golf course boundary in the map')
+  const lineIds = [...ways.values()].filter(w => w.tags.golf === 'hole').flatMap(w => w.nds)
+  const llPt = id => { const n = nodes.get(id); return n && { x: n.lon, y: n.lat } }
+  const holding = ids => {
+    const ring = ids.map(llPt).filter(Boolean)
+    return lineIds.map(llPt).filter(p => p && inside(p, ring)).length
+  }
+  const course = { nds: outlines.reduce((best, ids) => (holding(ids) > holding(best) ? ids : best)) }
   const cLL = course.nds.map(id => nodes.get(id)).filter(Boolean)
   const lat0 = cLL.reduce((s, p) => s + p.lat, 0) / cLL.length
   const lon0 = cLL.reduce((s, p) => s + p.lon, 0) / cLL.length

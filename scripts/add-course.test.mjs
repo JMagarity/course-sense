@@ -100,6 +100,35 @@ describe('add-course', () => {
     expect(fs.readFileSync(path.join(s.root, 'src', 'course', 'commonwealth-national.json'), 'utf8')).toBe(other)
   })
 
+  it('the same course under a new slug stops before downloading, suggesting --slug with the existing one', async () => {
+    const s = setup()
+    fs.writeFileSync(path.join(s.root, 'src', 'course', 'commonwealth.json'), JSON.stringify({ name: 'Commonwealth National Golf Club', holes: [] }))
+    expect(await run(['--yes', 'Commonwealth National'], s.deps)).toBe(1)
+    expect(s.out.join('\n')).toContain('Commonwealth National Golf Club is already in the app as commonwealth; to re-import it, run again with --slug commonwealth')
+    expect(s.calls.download).toBe(0)
+  })
+
+  it('a failure while adding elevation and trees still writes the report, saying why', async () => {
+    const s = setup()
+    s.deps.addTerrain = async () => { throw new Error('no USGS 1 m elevation covers this box') }
+    expect(await run(['--yes', 'Commonwealth National'], s.deps)).toBe(1)
+    const r = s.report('commonwealth-national')
+    expect(r.split('\n')[0]).toMatch(/STOP$/)
+    expect(r).toContain('elevation and trees could not be added: no USGS 1 m elevation covers this box')
+    expect(s.appFiles()).toEqual([])
+  })
+
+  it('a mistyped --pars entry stops with what it wants, before searching', async () => {
+    const s = setup()
+    let searched = false
+    s.deps.searchCourses = async () => { searched = true; return [candidate()] }
+    expect(await run(['--yes', '--pars', '6:4', 'Commonwealth National'], s.deps)).toBe(1)
+    expect(s.out.join('\n')).toContain('--pars wants hole=par pairs like 6=4,7=3 (holes 1-18, par 3-5); "6:4" is not one')
+    expect(searched).toBe(false)
+    expect(await run(['--yes', '--pars', '6=7', 'Commonwealth National'], s.deps)).toBe(1)
+    expect(await run(['--yes', '--pars', '19=4', 'Commonwealth National'], s.deps)).toBe(1)
+  })
+
   it('a box too big for the map API stops before any download and suggests --bbox', async () => {
     const s = setup({ candidates: [{ ...candidate(), bbox: [-75.6, 40.0, -75.0, 40.5] }] })
     expect(await run(['--yes', 'Big club'], s.deps)).toBe(1)

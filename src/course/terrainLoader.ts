@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Course } from '../engine/types'
 import { attachTerrain } from '../engine/terrain'
 import { TERRAIN_URLS } from './course'
+import { noteCourseFile } from './courseFiles'
 
 /** A terrain fetch that has not finished by then counts as failed: play goes on flat. */
 export const TERRAIN_TIMEOUT_MS = 10_000
@@ -39,6 +40,7 @@ export function loadTerrainBin(course: Course): Promise<ArrayBuffer | null> {
         }),
         timeout,
       ])
+      noteCourseFile(url)
       // Decode once now: a file that does not fit the course counts as a failed load, not a crash later.
       loaded.set(course.name, attachTerrain(course, bin))
       return bin

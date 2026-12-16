@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import commonwealthJson from './commonwealth.json'
-import { COURSE_FETCH_TIMEOUT_MS, ensureCourse, isCourseLoaded, loadCourse, registerCourse, resetLoadedCourses } from './course'
+import { COURSE_FETCH_TIMEOUT_MS, CourseDataError, ensureCourse, isCourseLoaded, loadCourse, registerCourse, resetLoadedCourses } from './course'
 import type { Course } from '../engine/types'
 
 const CW = 'Commonwealth National Golf Club'
@@ -48,6 +48,16 @@ describe('loading a course when it is picked', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('course data the app rejects fails with CourseDataError (not a connection error), and is not kept', async () => {
+    resetLoadedCourses()
+    const bad = { ...JSON.parse(cwJson), holes: [] }
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => bad })))
+    const err = await ensureCourse(CW).catch(e => e)
+    expect(err).toBeInstanceOf(CourseDataError)
+    expect(err.message).toBe(`${CW}'s course data has a problem`)
+    expect(isCourseLoaded(CW)).toBe(false)
   })
 
   it('an unknown name (a course since removed) resolves to the made-up course without fetching', async () => {
