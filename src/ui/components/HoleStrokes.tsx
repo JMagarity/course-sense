@@ -1,5 +1,5 @@
 import type { ShotRecord } from '../../engine/round'
-import { isMistake } from '../../engine/confidence'
+import { BEST_PLAY_COST, isMistake } from '../../engine/confidence'
 import type { ShotEvent } from '../../engine/shot'
 import type { Hole } from '../../engine/types'
 import { describeShots, fmtSG } from '../format'
@@ -15,6 +15,8 @@ export type StrokeRow = {
   sg?: number
   /** Null when the play was the best one (within BEST_PLAY_COST). */
   best: { play: string; expSG?: number; yoursExpSG?: number } | null
+  /** Not a mistake, but it cost BEST_PLAY_COST or more: read "Good play", not "Best play". */
+  good?: boolean
 }
 
 export type PuttRow = { putts: number; expected: number; sg: number }
@@ -38,6 +40,7 @@ export function strokeRows(
       play: isBest ? describeShots([chosen.shot], hole, r.from.pos)[0] : chosenName,
       tags: r.result.events.flatMap(e => (TAGS[e] ? [TAGS[e] as string] : [])),
       sg: strokesGained,
+      good: isBest && r.grade.decisionCost >= BEST_PLAY_COST,
       best: isBest ? null : {
         play: bestName,
         expSG: before === undefined ? undefined : before - best.value,
@@ -77,7 +80,7 @@ export function HoleStrokes({ records, hole, pickedUp = false }: { records: Shot
             <span className="num">{num(r.sg)}</span>
           </div>
           <p className="muted stroke-best">
-            {r.best === null ? 'Best play ✓'
+            {r.best === null ? (r.good ? 'Good play ✓' : 'Best play ✓')
               : r.best.expSG === undefined ? `Best: ${r.best.play}`
                 : `Best: ${r.best.play}, ${fmtSG(r.best.expSG)} exp · yours ${fmtSG(r.best.yoursExpSG as number)} exp`}
           </p>

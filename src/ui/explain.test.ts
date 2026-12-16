@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { explainDecision, shareText, TAKEAWAYS, type Factor } from './explain'
+import { explainDecision, midSentence, shareText, TAKEAWAYS, type Factor } from './explain'
 import { OPEN_FAIRWAY_BALL, openFairwayHole as hole } from '../course/fixtures'
 import type { OptionEval, Outcome, ShotGrade } from '../engine/evaluate'
 import type { Category } from '../engine/round'
@@ -51,7 +51,7 @@ describe('explainDecision factors', () => {
     const e = explain(lost({}, { penalty: 0.3 }))
     expect(e.factor).toBe('penalty')
     expect(e.confidence).toBe('clear')
-    expect(e.headline).toBe(`${AT_PIN_NAME} was clearly better (+0.40)`)
+    expect(e.headline).toBe(`${AT_PIN_NAME} was clearly better (+0.4)`)
     expect(e.reason).toBe('Your play found water or out of bounds about 3 in 10 times; 7-iron, full, at the pin, never.')
   })
   it('trouble', () => {
@@ -121,7 +121,7 @@ describe('explainDecision wording', () => {
   it('reads slight', () => {
     const e = explain(lost({}, { penalty: 0.3 }, 0.12, 0.05))
     expect(e.confidence).toBe('slight')
-    expect(e.headline).toBe(`${AT_PIN_NAME} was slightly better (+0.12)`)
+    expect(e.headline).toBe(`${AT_PIN_NAME} was slightly better (+0.1)`)
   })
   it('reads same with no takeaway', () => {
     const e = explain(lost({}, { penalty: 0.3 }, 0.12, 0.1))
@@ -135,13 +135,13 @@ describe('explainDecision wording', () => {
   })
   it('yours best: clear', () => {
     const e = explain(won({}, { penalty: 0.3 }))
-    expect(e.headline).toBe(`Your play, ${AT_PIN_NAME}, was clearly the best (+0.40)`)
+    expect(e.headline).toBe(`Your play, ${AT_PIN_NAME}, was clearly the best (+0.4)`)
     expect(e.reason).toBe(`${LAYUP_NAME} found water or out of bounds about 3 in 10 times; your play, never.`)
     expect(e.takeaway).toBeNull()
   })
   it('yours best: slight', () => {
     expect(explain(won({}, { mishit: 0.3 }, 0.1, 0.03)).headline)
-      .toBe(`Your play, ${AT_PIN_NAME}, was the best, slightly ahead of ${LAYUP_NAME} (+0.10)`)
+      .toBe(`Your play, ${AT_PIN_NAME}, was the best, slightly ahead of ${LAYUP_NAME} (+0.1)`)
   })
   it('yours best: same', () => {
     expect(explain(won({}, {}, 0.02, 0.05)).headline)
@@ -209,5 +209,25 @@ describe('takeaways', () => {
         expect(t.length).toBeGreaterThan(0)
       }
     }
+  })
+})
+
+describe('plain names mid-sentence', () => {
+  it('lowercases a capitalised word but keeps club abbreviations', () => {
+    expect(midSentence('Driver, full, to the fairway')).toBe('driver, full, to the fairway')
+    expect(midSentence('Punch out to the fairway')).toBe('punch out to the fairway')
+    expect(midSentence('PW, full, at the pin')).toBe('PW, full, at the pin')
+    expect(midSentence('7-iron, full, at the pin')).toBe('7-iron, full, at the pin')
+  })
+  it('lowercases mid-sentence and capitalises at the start', () => {
+    const punch: ShotInput = { club: '7i', swing: 'punch', aim: { x: 0, y: 300 } }
+    const best = play(AT_PIN, out())
+    const chosen = play(punch, out({ penalty: 0.3 }), 3.4)
+    const g: ShotGrade = { chosen, best, top3: [best, chosen], decisionCost: 0.4, execution: 0, gapSE: 0.3 }
+    expect(explain(g).headline).toContain('Your play, punch out to the fairway, was about')
+    const w = won({}, { penalty: 0.3 })
+    w.runnerUp = play(punch, out({ penalty: 0.3 }), 3.4)
+    expect(explain(w).reason).toBe('Punch out to the fairway found water or out of bounds about 3 in 10 times; your play, never.')
+    expect(explain(w).headline).toContain('(+0.4)')
   })
 })

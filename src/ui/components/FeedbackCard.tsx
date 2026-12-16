@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import type { ShotGrade } from '../../engine/evaluate'
 import type { Hole, Vec2 } from '../../engine/types'
-import { BEST_PLAY_COST, type Category } from '../../engine/round'
+import type { Category } from '../../engine/round'
+import { isMistake } from '../../engine/confidence'
 import { explainDecision } from '../explain'
 import { describeShots, fmt1, fmtExecution, fmtSG, mergeRows, pct } from '../format'
 
@@ -27,8 +28,9 @@ export function FeedbackCard({ grade, hole, from, category }: Props) {
   // A play's expected strokes gained: the expectation before the shot minus the play's own.
   const expSG = (value: number) => fmtSG((before as number) - value)
 
-  // Only a legacy grade (no explanation) uses the old cost threshold to decide the play was the best.
-  const isBest = decisionCost < BEST_PLAY_COST
+  // Same rule as HoleStrokes and the summary (isMistake), so the card never disagrees with them; for a
+  // grade without gapSE it is the old cost threshold.
+  const isBest = !isMistake(grade)
   const lines = before !== undefined
     ? isBest
       // Within BEST_PLAY_COST the play counts as the best one: name and number it as the best, as Details does.

@@ -3,7 +3,7 @@ import type { OptionEval, Outcome, ShotGrade } from '../engine/evaluate'
 import type { Category } from '../engine/round'
 import type { Hole, Vec2 } from '../engine/types'
 import { confidence, type Confidence } from '../engine/confidence'
-import { describeShot, describeShots, fmtSG } from './format'
+import { describeShot, describeShots, fmtSigned } from './format'
 
 export type Factor = 'penalty' | 'trouble' | 'green' | 'distance' | 'mishit' | 'treeHit'
 export type Explanation = {
@@ -18,11 +18,11 @@ export type Explanation = {
 const THRESHOLD: Record<Factor, number> = {
   penalty: 0.10, trouble: 0.15, green: 0.15, distance: 20, mishit: 0.15, treeHit: 0.15,
 }
-/** Tie order: the first factor listed wins equal scores. */
 /** Slack so a difference exactly at its threshold is not lost to float error (0.35 - 0.25 < 0.1). */
 const EPS = 1e-9
 /** A factor's score is capped here, so among clearly mattering factors the tie order decides, not the raw size. */
 const MAX_FACTOR_SCORE = 3
+/** Tie order: the first factor listed wins equal scores. */
 const FACTOR_ORDER: Factor[] = ['penalty', 'trouble', 'green', 'distance', 'mishit', 'treeHit']
 
 export const TAKEAWAYS: Record<Factor, string> & Partial<Record<`${Category}:${Factor}`, string>> = {
@@ -57,6 +57,8 @@ export function shareText(p: number): string {
 }
 
 const yd = (n: number) => Math.round(n / 5) * 5
+/** A play name inside a sentence: lowercase a capitalised word (Driver, Punch), keep abbreviations (PW). */
+export const midSentence = (s: string) => (/^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s)
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const troubleShare = (o: Outcome) => o.trees + o.bunker + o.deepRough + o.penalty
 
@@ -108,30 +110,30 @@ export function explainDecision(grade: ShotGrade, category: Category | undefined
   } else if (grade.runnerUp && grade.runnerUpGap !== undefined && grade.runnerUpSE !== undefined) {
     better = grade.best; worse = grade.runnerUp; gap = grade.runnerUpGap; se = grade.runnerUpSE
   } else {
-    const [name] = describeShots([grade.chosen.shot], hole, from)
+    const [name] = describeShots([grade.chosen.shot], hole, from).map(midSentence)
     return { headline: `Your play, ${name}, was the best one found`, reason: null, takeaway: null, factor: null, confidence: null }
   }
   if (!better.outcome || !worse.outcome) return null
 
-  const [bName, wName] = describeShots([better.shot, worse.shot], hole, from)
+  const [bName, wName] = describeShots([better.shot, worse.shot], hole, from).map(midSentence)
   const label = confidence(gap, se)
   const factor = pickFactor(better.outcome, worse.outcome, category)
   // In reasons the chosen play is "your play"; the other keeps its name.
   // Reasons use plain names (no yardage suffix, which would contradict averaged yards); a twin is "the other play".
-  const plain = describeShot((yoursWorse ? better : worse).shot, hole, from)
-  const yours = describeShot(grade.chosen.shot, hole, from)
+  const plain = midSentence(describeShot((yoursWorse ? better : worse).shot, hole, from))
+  const yours = midSentence(describeShot(grade.chosen.shot, hole, from))
   const otherName = plain === yours ? 'the other play' : plain
   const B = yoursWorse ? otherName : 'your play'
   const W = yoursWorse ? 'your play' : otherName
 
   let headline: string
   if (yoursWorse) {
-    headline = label === 'clear' ? `${cap(bName)} was clearly better (${fmtSG(gap)})`
-      : label === 'slight' ? `${cap(bName)} was slightly better (${fmtSG(gap)})`
+    headline = label === 'clear' ? `${cap(bName)} was clearly better (${fmtSigned(gap)})`
+      : label === 'slight' ? `${cap(bName)} was slightly better (${fmtSigned(gap)})`
       : `Your play, ${wName}, was about as good as the best one found, ${bName}`
   } else {
-    headline = label === 'clear' ? `Your play, ${bName}, was clearly the best (${fmtSG(gap)})`
-      : label === 'slight' ? `Your play, ${bName}, was the best, slightly ahead of ${wName} (${fmtSG(gap)})`
+    headline = label === 'clear' ? `Your play, ${bName}, was clearly the best (${fmtSigned(gap)})`
+      : label === 'slight' ? `Your play, ${bName}, was the best, slightly ahead of ${wName} (${fmtSigned(gap)})`
       : `Your play was one of several good ones (about the same as ${wName})`
   }
 
