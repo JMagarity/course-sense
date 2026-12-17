@@ -19,7 +19,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { importOsm } from './lib/import-osm.mjs'
 import { loadRules } from './lib/rules.mjs'
-import { loadEdits } from './lib/edits.mjs'
+import { loadEdits, EditsError } from './lib/edits.mjs'
 
 const [, , inPath, outPath, name, parArg = ''] = process.argv
 const parOverride = Object.fromEntries(parArg.split(',').filter(Boolean).map(kv => kv.split('=').map(Number)))
@@ -29,7 +29,14 @@ if (!inPath || !outPath || !name) {
 }
 const slug = path.basename(outPath, '.json')
 const rules = loadRules(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'courses', slug, 'rules.json'))
-const edits = loadEdits(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'courses', slug, 'edits.json'), `courses/${slug}/edits.json`) ?? undefined
+let edits
+try {
+  edits = loadEdits(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'courses', slug, 'edits.json'), `courses/${slug}/edits.json`) ?? undefined
+} catch (e) {
+  if (!(e instanceof EditsError)) throw e
+  console.error(e.message)
+  process.exit(1)
+}
 const { course: out, facts } = importOsm(fs.readFileSync(inPath, 'utf8'), { name, slug, pars: parOverride, rules, edits })
 const holes = out.holes
 fs.writeFileSync(outPath, JSON.stringify(out))

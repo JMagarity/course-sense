@@ -41,7 +41,7 @@ export function MapView({ course, state, tool, onPoint, onFinish, onItem, onMove
   const [view, setView] = useState(initial)
   const svgRef = useRef<SVGSVGElement>(null)
   const pan = useRef<{ x: number; y: number } | null>(null)
-  const [drag, setDrag] = useState<{ target: 'holeLine' | 'area' | 'boundary'; index: number; point: number; at: { x: number; y: number } } | null>(null)
+  const [drag, setDrag] = useState<{ target: 'holeLine' | 'area' | 'boundary'; index: number; point: number; from: { x: number; y: number }; at: { x: number; y: number } } | null>(null)
 
   /** A pointer position in SVG units (in a test page with no layout, client pixels are taken as SVG units). */
   const toSv = (clientX: number, clientY: number) => {
@@ -73,7 +73,9 @@ export function MapView({ course, state, tool, onPoint, onFinish, onItem, onMove
   }
   const onUp = () => {
     pan.current = null
-    if (drag) { onMove(drag.target, drag.index, drag.point, fromSv(drag.at.x, drag.at.y)); setDrag(null) }
+    // A press without a drag moves nothing and is not an edit.
+    if (drag && (drag.at.x !== drag.from.x || drag.at.y !== drag.from.y)) onMove(drag.target, drag.index, drag.point, fromSv(drag.at.x, drag.at.y))
+    setDrag(null)
   }
   const itemClick = (id: string) => (e: MouseEvent) => {
     if (tool !== 'hide' && tool !== 'renumber') return
@@ -89,7 +91,7 @@ export function MapView({ course, state, tool, onPoint, onFinish, onItem, onMove
   const handles = (target: 'holeLine' | 'area' | 'boundary', index: number, ring: LonLat[]) => tool === 'move' && ring.map((p, k) => {
     const q = drag && drag.target === target && drag.index === index && drag.point === k ? drag.at : sv(p)
     return <circle key={`${target}${index}-${k}`} className="handle" cx={q.x} cy={q.y} r={view.w / 250}
-      onPointerDown={e => { e.stopPropagation(); setDrag({ target, index, point: k, at: sv(p) }) }} />
+      onPointerDown={e => { e.stopPropagation(); setDrag({ target, index, point: k, from: sv(p), at: sv(p) }) }} />
   })
   const live = (ring: LonLat[], target: 'holeLine' | 'area' | 'boundary', index: number) =>
     drag && drag.target === target && drag.index === index ? ring.map((p, k) => (k === drag.point ? fromSv(drag.at.x, drag.at.y) : p)) : ring

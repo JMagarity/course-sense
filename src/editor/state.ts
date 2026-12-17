@@ -39,6 +39,7 @@ export type Action =
   | { type: 'cancelDraft' }
   | { type: 'toggleHidden'; id: string }
   | { type: 'renumber'; id: string; hole: number }
+  | { type: 'removeRenumber'; id: string }
   | { type: 'movePoint'; target: 'holeLine' | 'area' | 'boundary'; index: number; point: number; to: LonLat }
   | { type: 'deleteItem'; target: 'holeLine' | 'area' | 'boundary'; index: number }
   | { type: 'undo' }
@@ -68,7 +69,12 @@ const insideRing = (p: XY, ring: XY[]) => {
   }
   return c
 }
-const centroid = (ring: XY[]) => ({ x: ring.reduce((s, p) => s + p.x, 0) / ring.length, y: ring.reduce((s, p) => s + p.y, 0) / ring.length })
+/** The ring's centre, without the closing point that repeats the first (as the importer measures it). */
+const centroid = (ring: XY[]) => {
+  const last = ring[ring.length - 1]
+  const pts = ring.length > 1 && ring[0].x === last.x && ring[0].y === last.y ? ring.slice(0, -1) : ring
+  return { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length }
+}
 
 /** Whether a `surface` area (on the map and not hidden, or drawn) lies within NEAR_AREA_YD of `p`. */
 function hasNear(surface: Surface, p: LonLat, edits: Edits, course: CourseData, toXY: (q: LonLat) => XY) {
@@ -133,6 +139,8 @@ export function reduce(state: EditorState, action: Action, course: CourseData): 
     }
     case 'renumber':
       return change(state, { ...edits, renumber: [...edits.renumber.filter(r => r.id !== action.id), { id: action.id, hole: action.hole }] }, draft)
+    case 'removeRenumber':
+      return change(state, { ...edits, renumber: edits.renumber.filter(r => r.id !== action.id) }, draft)
     case 'movePoint': {
       const move = (pts: LonLat[]) => pts.map((p, i) => (i === action.point ? action.to : p))
       if (action.target === 'boundary') return edits.boundary ? change(state, { ...edits, boundary: move(edits.boundary) }, draft) : state

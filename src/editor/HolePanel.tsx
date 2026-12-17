@@ -17,9 +17,10 @@ interface Props {
   error: string | null
   onCheck: () => void
   onSave: () => void
+  children?: React.ReactNode
 }
 
-export function HolePanel({ name, check, checking, dirty, savedCommand, error, onCheck, onSave }: Props) {
+export function HolePanel({ name, check, checking, dirty, savedCommand, error, onCheck, onSave, children }: Props) {
   return (
     <aside className="panel">
       <h1>{name}</h1>
@@ -37,10 +38,11 @@ export function HolePanel({ name, check, checking, dirty, savedCommand, error, o
           <p className={check.status === 'PASS' ? 'pass' : 'stop'}>
             Check: {check.status}{check.editsApplied ? ` · ${check.editsApplied} edits` : ''}
           </p>
-          {check.stops.length > 0 && <ul className="stops">{check.stops.map(s => <li key={s}>{s}</li>)}</ul>}
-          {check.flags.length > 0 && <ul className="flags">{check.flags.map(s => <li key={s}>{s}</li>)}</ul>}
+          {check.stops.length > 0 && <ul className="stops">{check.stops.map((s, i) => <li key={i}>{s}</li>)}</ul>}
+          {check.flags.length > 0 && <ul className="flags">{check.flags.map((s, i) => <li key={i}>{s}</li>)}</ul>}
         </div>
       )}
+      {children}
       {savedCommand && <p className="saved">Saved. Import it with: <code>{savedCommand}</code></p>}
     </aside>
   )

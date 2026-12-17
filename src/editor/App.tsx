@@ -69,6 +69,12 @@ export function App() {
   if (loadError) return <p className="error load">The course could not be loaded: {loadError}</p>
   if (!course) return <p className="loading">Loading…</p>
 
+  // Hidden or renumbered map items that the map no longer has: nothing to click on the map, so they are listed.
+  const mapIds = new Set([...course.features.holeLines, ...course.features.areas, ...course.features.boundaries].map(f => f.id))
+  const stale = [
+    ...state.edits.hidden.filter(id => !mapIds.has(id)).map(id => ({ id, kind: 'hidden', text: `${id} is hidden but is no longer in the map` })),
+    ...state.edits.renumber.filter(r => !mapIds.has(r.id)).map(r => ({ id: r.id, kind: 'renumber', text: `${r.id} is renumbered to ${r.hole} but is no longer in the map` })),
+  ]
   const pick = (t: Tool) => {
     setTool(t)
     setAsking(null)
@@ -128,7 +134,14 @@ export function App() {
         )}
       </main>
       <HolePanel name={course.name} check={check} checking={checking} dirty={state.dirty} savedCommand={savedCommand} error={error}
-        onCheck={() => runCheck(editsToSave(state))} onSave={save} />
+        onCheck={() => runCheck(editsToSave(state))} onSave={save}>
+        {stale.length > 0 && (
+          <ul className="stale">
+            {stale.map(s => <li key={s.id + s.kind}>{s.text} <button onClick={() => dispatch(s.kind === 'hidden'
+              ? { type: 'toggleHidden', id: s.id } : { type: 'removeRenumber', id: s.id })}>Remove</button></li>)}
+          </ul>
+        )}
+      </HolePanel>
     </div>
   )
 }

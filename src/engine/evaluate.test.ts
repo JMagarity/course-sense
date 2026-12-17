@@ -85,7 +85,7 @@ describe('evaluateOption outcome tallies', () => {
     expect(o.treeHit).toBeLessThanOrEqual(1)
     expect(o.mishit).toBeGreaterThanOrEqual(0)
     expect(o.mishit).toBeLessThanOrEqual(1)
-  })
+  }, 60_000) // ~2 s alone; builds a value grid, so it runs past 5 s when the whole suite shares the machine
 })
 
 describe('gradeShot', () => {

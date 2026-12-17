@@ -42,3 +42,23 @@ describe('osm-to-course importer', () => {
     }
   })
 })
+
+describe('a bad edits file', () => {
+  it('stops with the file and the problem, not a stack trace', () => {
+    const slug = 'zz-bad-edits-test'
+    const dir = path.join('courses', slug)
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'edits.json'), '{ not json')
+    const out = path.join(os.tmpdir(), `${slug}.json`)
+    try {
+      execFileSync('node', ['scripts/osm-to-course.mjs', 'courses/commonwealth/map.osm', out, 'X'], { stdio: 'pipe' })
+      expect.unreachable()
+    } catch (e) {
+      const err = String(e.stderr)
+      expect(err).toMatch(/^courses\/zz-bad-edits-test\/edits\.json: not valid JSON/)
+      expect(err).not.toMatch(/\n\s+at /)
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

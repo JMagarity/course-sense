@@ -168,4 +168,46 @@ describe('the course editor page', () => {
     await waitFor(() => expect(saved).toHaveLength(1))
     expect(saved[0].holeLines.map(l => l.hole)).toEqual([3])
   })
+
+  it('pressing a move handle without dragging is not an edit', async () => {
+    const { container } = render(<App />)
+    await screen.findByText('Mini Golf Club')
+    fireEvent.click(screen.getByRole('button', { name: 'Hole line' }))
+    const map = screen.getByTestId('map')
+    fireEvent.click(map, { clientX: 500, clientY: 0, detail: 1 })
+    fireEvent.click(map, { clientX: 500, clientY: -400, detail: 1 })
+    fireEvent.doubleClick(map)
+    fireEvent.change(screen.getByLabelText('Hole'), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Move points' }))
+    const handle = container.querySelector('circle.handle')!
+    fireEvent.pointerDown(handle, { clientX: 0, clientY: 0 })
+    fireEvent.pointerUp(map, { clientX: 0, clientY: 0 })
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0].holeLines).toEqual([])
+  })
+
+  it('lists hidden and renumbered map items that are gone, each with a Remove button', async () => {
+    courseResponse = () => new Response(JSON.stringify({ ...COURSE, edits: { ...COURSE.edits, hidden: ['way/99'], renumber: [{ id: 'way/98', hole: 5 }] } }))
+    render(<App />)
+    expect(await screen.findByText('way/99 is hidden but is no longer in the map')).toBeTruthy()
+    expect(screen.getByText('way/98 is renumbered to 5 but is no longer in the map')).toBeTruthy()
+    for (const b of screen.getAllByRole('button', { name: 'Remove' })) fireEvent.click(b)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0].hidden).toEqual([])
+    expect(saved[0].renumber).toEqual([])
+  })
+
+  it('a stop that appears twice is listed twice without a React key warning', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const twice = { ...CHECK, stops: ['same stop', 'same stop'] }
+    vi.mocked(fetch).mockImplementation(async (url) => new Response(JSON.stringify(url === '/api/course' ? COURSE : twice)))
+    render(<App />)
+    expect(await screen.findAllByText('same stop')).toHaveLength(2)
+    expect(spy.mock.calls.some(c => String(c[0]).includes('same key'))).toBe(false)
+    spy.mockRestore()
+  })
 })

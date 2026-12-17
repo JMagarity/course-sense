@@ -115,3 +115,21 @@ describe('removing drawn items', () => {
   })
 })
 })
+
+describe('matching the importer', () => {
+  it("measures a closed map ring's centre without its repeated first point, as the importer does", () => {
+    const ring = [...square(0, 0, 5), at(-5, -5)]
+    const c = course({ areas: [{ id: 'way/1', surface: 'tee', rings: [ring] }] })
+    const s = run(c, drawLine(at(39.5, 0), at(39.5, 400), 1))
+    expect(s.edits.areas.map(a => a.surface)).toEqual(['green'])
+  })
+})
+
+describe('clearing entries for map items that are gone', () => {
+  it('removeRenumber drops a renumber entry; toggleHidden drops a hidden one', () => {
+    const c = { ...course(), edits: { version: 1 as const, holeLines: [], areas: [], hidden: ['way/99'], renumber: [{ id: 'way/98', hole: 5 }] } }
+    const s = run(c, [{ type: 'removeRenumber', id: 'way/98' }, { type: 'toggleHidden', id: 'way/99' }])
+    expect(s.edits.renumber).toEqual([])
+    expect(s.edits.hidden).toEqual([])
+  })
+})
