@@ -1,0 +1,11 @@
+Talamore Country Club                                    PASS
+  Holes      18 of 18 mapped as tee-to-green lines
+  Par        71  (map: 16 holes · rules.json: 2 · command line: 0 · guessed: 0)
+  Edits      2 from courses/talamore/edits.json
+  Lengths    all within range for their par
+  Greens     18/18   Tees 18/18   Bunkers on 18 holes   Water on 13 holes
+  Elevation  18/18 holes (USGS 3DEP 1 m)
+  Trees      lidar on 18/18 holes (PA_17County_D24); map trees on 0
+  Size       course 598 KB · terrain 1.8 MB
+  Notes      hole 1: no bunker or water within 40 yd of the green (the map may be missing one)
+             hole 6: no bunker or water within 40 yd of the green (the map may be missing one)

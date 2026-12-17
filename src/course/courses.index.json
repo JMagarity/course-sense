@@ -35,5 +35,14 @@
   "source": "OpenStreetMap",
   "attribution": "Data © OpenStreetMap contributors, ODbL 1.0 · Elevation and lidar: USGS 3D Elevation Program",
   "hash": "8b20a5fdc3f08685"
+ },
+ {
+  "slug": "talamore",
+  "name": "Talamore Country Club",
+  "par": 71,
+  "holes": 18,
+  "source": "OpenStreetMap",
+  "attribution": "Data © OpenStreetMap contributors, ODbL 1.0 · Elevation and lidar: USGS 3D Elevation Program",
+  "hash": "3a4c0888583d57e5"
  }
 ]
