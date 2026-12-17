@@ -7,7 +7,7 @@
 // USGS elevation and lidar trees, checks it with the app's own course checks, and prints a report card (also saved as
 // courses/<slug>/report.txt). Only a course that passes is copied into src/course/, where the app picks it up.
 //
-// Options: --bbox minLon,minLat,maxLon,maxLat (skip the search) · --name "<name>" · --slug <slug> ·
+// Options: --bbox minLon,minLat,maxLon,maxLat (skip the search) · --name "<name>" · --location "<town, ST>" (with --bbox, where there is no search to give it) · --slug <slug> ·
 // --pars 6=4,7=4 · --yes (no questions) · --no-trees · --refresh (download the map again).
 // See docs/superpowers/specs/2026-12-15-one-command-course-import-design.md.
 import fs from 'node:fs'
@@ -22,8 +22,8 @@ import { loadEdits } from './lib/edits.mjs'
 import { judgeCourse, formatReport } from './lib/course-report.mjs'
 import { writeCourseIndex } from './lib/course-index.mjs'
 
-const USAGE = 'usage: npm run add-course -- "<course name, town>" [--bbox minLon,minLat,maxLon,maxLat] [--name "<name>"] [--slug <slug>] [--pars 6=4,7=4] [--yes] [--no-trees] [--refresh]'
-const VALUE_FLAGS = new Set(['--bbox', '--name', '--slug', '--pars'])
+const USAGE = 'usage: npm run add-course -- "<course name, town>" [--bbox minLon,minLat,maxLon,maxLat] [--name "<name>"] [--location "<town, ST>"] [--slug <slug>] [--pars 6=4,7=4] [--yes] [--no-trees] [--refresh]'
+const VALUE_FLAGS = new Set(['--bbox', '--name', '--slug', '--pars', '--location'])
 
 function parseArgs(argv) {
   const opts = { query: '', yes: false, trees: true, refresh: false }
@@ -70,7 +70,8 @@ export async function run(argv, deps = {}) {
     const located = await locateCourse(opts, { root, log, prompt: ask, searchCourses: search, downloadMap: download, existing })
     if (!located) return 1
     const { slug, name, folder, mapFile, mine } = located
-    const found = located.location ? { location: located.location } : null
+    const where = opts.location ?? located.location
+    const found = where ? { location: where } : null
 
     // Import, then check before spending a download on terrain.
     const rules = loadRules(path.join(folder, 'rules.json'))

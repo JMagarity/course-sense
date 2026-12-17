@@ -1,4 +1,4 @@
-Talamore Country Club                                    PASS
+Talamore Country Club — Ambler, PA                       PASS
   Holes      18 of 18 mapped as tee-to-green lines
   Par        71  (map: 16 holes · rules.json: 2 · command line: 0 · guessed: 0)
   Edits      2 from courses/talamore/edits.json

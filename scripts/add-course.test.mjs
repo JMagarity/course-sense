@@ -160,4 +160,13 @@ describe('add-course', () => {
     expect(s.appFiles()).toEqual([])
     expect(s.calls.terrain).toBe(0)
   })
+
+  it('--location gives the course its location when there is no search (as with --bbox)', async () => {
+    const s = setup({ slugWithMap: 'commonwealth' })
+    fs.copyFileSync(path.join(s.root, 'courses', 'commonwealth-national', 'rules.json'), path.join(s.root, 'courses', 'commonwealth', 'rules.json'))
+    expect(await run(['--yes', '--slug', 'commonwealth', '--bbox', '-75.16,40.19,-75.13,40.21', '--name', 'Commonwealth National Golf Club', '--location', 'Horsham Township, PA'], s.deps)).toBe(0)
+    const c = JSON.parse(fs.readFileSync(path.join(s.root, 'src', 'course', 'commonwealth.json'), 'utf8'))
+    expect(c.location).toBe('Horsham Township, PA')
+    expect(s.report('commonwealth').split('\n')[0]).toMatch(/^Commonwealth National Golf Club — Horsham Township, PA\s+PASS$/)
+  })
 })

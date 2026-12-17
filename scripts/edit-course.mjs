@@ -63,6 +63,14 @@ export function courseName(root, slug, given) {
   return slug
 }
 
+/** The course's location from the first line of its import report ("<name> — <location>   STOP"), if it has one. */
+export function courseLocation(root, slug) {
+  const report = path.join(root, 'courses', slug, 'report.txt')
+  if (!fs.existsSync(report)) return undefined
+  const first = fs.readFileSync(report, 'utf8').split('\n')[0].replace(/\s+(PASS|STOP|FLAG)\s*$/, '')
+  return first.includes(' — ') ? first.split(' — ').slice(1).join(' — ').trim() || undefined : undefined
+}
+
 export async function createEditorServer({ root, slug, name, withPage = true, deps = {} }) {
   const { fetchNaip: naip = fetchNaip } = deps
   const folder = path.join(root, 'courses', slug)
@@ -76,7 +84,8 @@ export async function createEditorServer({ root, slug, name, withPage = true, de
   const padLon = (maxLon - minLon) * IMAGE_PAD, padLat = (maxLat - minLat) * IMAGE_PAD
   const round6 = v => Math.round(v * 1e6) / 1e6
   const imageBox = [minLon - padLon, minLat - padLat, maxLon + padLon, maxLat + padLat].map(round6)
-  const importCommand = `npm run add-course -- --slug ${slug} --bbox ${[minLon, minLat, maxLon, maxLat].join(',')} --name "${name}" --yes`
+  const location = courseLocation(root, slug)
+  const importCommand = `npm run add-course -- --slug ${slug} --bbox ${[minLon, minLat, maxLon, maxLat].join(',')} --name "${name}"${location ? ` --location "${location}"` : ''} --yes`
   console.log('Loading the aerial image (up to 45 s the first time)…')
   const image = await naip(imageBox, path.join(root, '.cache', 'imagery', slug))
   if (!image) console.warn('The aerial image could not be fetched; the editor works without it.')

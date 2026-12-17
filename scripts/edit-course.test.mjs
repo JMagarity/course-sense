@@ -17,11 +17,12 @@ const ADD_18 = {
 let server
 afterEach(() => new Promise(r => (server ? server.close(() => r()) : r())))
 
-async function start(refs = range(1, 17)) {
+async function start(refs = range(1, 17), { report } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'edit-course-'))
   fs.mkdirSync(path.join(root, 'courses', 'mini'), { recursive: true })
   fs.mkdirSync(path.join(root, 'src', 'course'), { recursive: true })
   fs.writeFileSync(path.join(root, 'courses', 'mini', 'map.osm'), miniMap(refs))
+  if (report) fs.writeFileSync(path.join(root, 'courses', 'mini', 'report.txt'), report)
   const fakeNaip = async (bbox) => ({ file: path.join(root, 'none.jpg'), bbox, width: 10, height: 10 })
   server = await createEditorServer({ root, slug: 'mini', name: 'Mini Golf Club', withPage: false, deps: { fetchNaip: fakeNaip } })
   const { address, port } = await listenEditor(server, 0)
@@ -114,5 +115,13 @@ describe('saves only from the editor page', () => {
     const res = await s.post('/api/save', EDITS, { Origin: new URL(s.url('/')).origin })
     expect(res.status).toBe(200)
     expect(fs.existsSync(s.editsFile)).toBe(true)
+  })
+})
+
+describe('the location in the import command', () => {
+  it("carries the location from the import report's first line, so a re-import keeps it", async () => {
+    const s = await start(undefined, { report: 'Mini Golf Club — Ambler, PA'.padEnd(56) + ' STOP\n' })
+    const c = await (await fetch(s.url('/api/course'))).json()
+    expect(c.importCommand).toMatch(/ --name "Mini Golf Club" --location "Ambler, PA" --yes$/)
   })
 })
